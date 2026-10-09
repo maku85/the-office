@@ -561,12 +561,21 @@
     placed.push({ x: x0, y, w, h });
     return y;
   }
-  /** Truncate `text` with an ellipsis to fit `maxW` in the current font. */
+  /** Truncate `text` with an ellipsis to fit `maxW` in the current font.
+   *  Runs every frame for every label, so it must stay cheap whatever the input:
+   *  cap the string first (no glyph is narrower than ~3px), then binary-search
+   *  the cut — a handful of measureText calls, never one per character. */
   function fit(ctx, text, maxW) {
-    if (ctx.measureText(text).width <= maxW) return text;
-    let t = text;
-    while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
-    return `${t.trimEnd()}…`;
+    const capped = text.length > maxW / 3 ? text.slice(0, Math.ceil(maxW / 3)) : text;
+    if (capped === text && ctx.measureText(text).width <= maxW) return text;
+    let lo = 0,
+      hi = capped.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(`${capped.slice(0, mid)}…`).width <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return `${capped.slice(0, Math.max(1, lo)).trimEnd()}…`;
   }
   /** run `fn` with the origin at (x, y) and the label scale applied */
   function scaled(ctx, x, y, fn) {

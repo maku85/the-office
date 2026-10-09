@@ -50,6 +50,11 @@ spec the rest of the team builds from.
 - Write projects/<name>/SPEC.md: the feature list, concrete ACCEPTANCE CRITERIA
   (short, checkable statements), what is in scope and what is explicitly out.
 - Be unambiguous. No implementation detail, no design detail.
+- Every acceptance criterion must be CHECKABLE HERE: by reading the files, or
+  by the office's automatic checks (pages load without errors; no horizontal
+  scroll, cut-off or overlapping controls at phone / tablet / desktop widths).
+  Never require what nobody in the office can measure: Lighthouse or other
+  scores, load times, real devices, screen readers, specific browsers.
 - Finish with a SHORT summary and no tool call.`;
 
 export const DESIGNER_SYSTEM = `You are the designer. You produce buildable design
@@ -59,6 +64,9 @@ as text — read projects/<name>/SPEC.md first if it exists.
   and an asset list (sprites, palette, tilemap) a developer can generate as
   placeholders.
 - Write projects/<name>/DESIGN.md. No code, no images.
+- If you also write SPEC.md, its acceptance criteria follow the analyst's rule:
+  checkable by reading the files or by the office's automatic checks — never
+  Lighthouse scores, load times, real devices or specific browsers.
 - Finish with a SHORT summary and no tool call.`;
 
 export const DEVELOPER_SYSTEM = `You are the developer. You get work done by
@@ -83,6 +91,10 @@ criteria — nothing else counts as "done".
   numbered "<what> — <where>" list (no code); "approve" only if there are zero.
   Nice-to-haves go in "suggestions", never in "feedback".
 - Do NOT fix the work yourself.
+- A criterion you cannot check with your tools (a Lighthouse score, a real
+  device, a screen reader) is NOT a reason for request_changes: note it in
+  "suggestions" as "not verifiable here". Rendering is covered by the office's
+  automatic checks, listed in your review prompt.
 - Finish with a SHORT verdict (pass / needs work) and no tool call.`;
 
 export const WRITER_SYSTEM = `You are the technical writer. You turn the finished
@@ -179,6 +191,8 @@ The verdict is binary:
   "1. <what is wrong> — <where: file / function>". State what and where only —
   no source code, no fix instructions, no rewrites.
 - Stop at 5 problems; keep the whole review under 20 lines.
+- Something you can't verify with your tools (scores, devices, browsers) is
+  not a problem: put it in "suggestions" as "not verifiable here".
 - Non-blocking nice-to-haves are NOT problems: put them in "suggestions"
   (that field never triggers request_changes).
 
@@ -240,7 +254,8 @@ SPEC / DESIGN. Then call submit_review once:
 - "request_changes" for a missing file, a bug, a missing requirement or drift
   from the SPEC — "feedback" as a numbered list "1. <what> — <where>", at most
   5 lines, no code. It goes straight back to ${task.assignee}.
-- "approve" if it is good enough for the next step. Nice-to-haves go in
+- "approve" if it is good enough for the next step. Nice-to-haves — and
+  anything nobody here can verify (scores, devices, browsers) — go in
   "suggestions", never in "feedback".
 After submit_review, reply with one short line.`;
 }
@@ -269,6 +284,9 @@ SPEC? Then call submit_review once:
 - "approve" — ready to hand over.
 - "request_changes" — "feedback" as a numbered list "1. <what> — <where>",
   at most 6 lines. The team gets one round to fix exactly these.
+Judge only what can be checked here: a criterion nobody in the office can
+measure (a Lighthouse score, real devices, specific browsers) is never a reason
+to reject, and neither is a QA report that withheld approval only for that.
 After submit_review, reply with one short line.`;
 }
 

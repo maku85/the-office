@@ -301,6 +301,25 @@ Prices for the profile models are built in (`llm/pricing.ts`); `OFFICE_PRICING`
 overrides them or adds others (`{"model": {"in": 3, "out": 15, "cached": 0.3}}`,
 $ per 1M tokens).
 
+**Layout gate** (`orchestrator/layout.ts`) — after each task, every HTML page
+it changed is opened in **headless Chrome** at `OFFICE_LAYOUT_WIDTHS`
+(360 / 768 / 1440px by default) and sent back for rework on: horizontal scroll
+(measured against the device width — a phone zooms out to hide it), script
+errors, controls cut off the screen, controls stacked on top of each other.
+It catches what reading code can't — a CSS rule silently overridden by a later
+one, a header too short for its button — in ~3s. Pages run in Chrome's
+sandboxed renderer with all network requests blocked and a throwaway profile.
+On when Chrome is found (`OFFICE_CHROME` to point at one, `OFFICE_LAYOUT=0` to
+turn it off); reviewers are told which automatic checks the work already
+passed, so they don't hold it back over rendering they can't see.
+
+**Verifiable specs** — the analyst / designer write only acceptance criteria
+the office can check (by reading the files or via the automatic checks), never
+Lighthouse scores, load times, real devices or specific browsers; QA and the
+manager treat anything unverifiable as a suggestion, not a reason to reject.
+An unverifiable criterion used to loop a goal through rework it could never
+pass.
+
 **Project recap** — when a goal ends (done or failed) the office emits a
 `goal_recap` and the UI opens a summary: duration, how many agents and models
 worked on it, runs and model turns, tokens (in / out / from cache), the
@@ -373,6 +392,10 @@ the checks below, each covered by `test/confinement.test.ts`.
   project, can't write, spawn processes or load addons, and gets an empty
   environment (no API keys). The lint gate only parses (`node --check`,
   `py_compile`), it never executes.
+- **Layout gate** — agent pages run in headless Chrome's sandboxed renderer
+  (a real OS-level sandbox), with every network request blocked, a throwaway
+  profile and no API keys in Chrome's environment. A page can't write files or
+  send anything anywhere.
 - **Claude Code runtime** — `claude -p` runs with no built-in tools
   (`--tools ""`), no user settings or MCP servers (`--restricted
   --strict-mcp-config`): its only tools are the office tools above, over the
@@ -474,6 +497,7 @@ built-in demo goal on boot).
 | `OFFICE_CLAUDE_BIN` | *(auto-detect)* | Claude Code CLI for `claude-code:` models |
 | `OFFICE_CLAUDE_TIMEOUT_MS` | `1800000` | hard timeout for one Claude Code task run |
 | `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
+| `OFFICE_LAYOUT` / `OFFICE_LAYOUT_WIDTHS` / `OFFICE_CHROME` | on / `360,768,1440` / *(auto)* | real-browser layout gate after each task (needs Chrome) |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
 | `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |
@@ -531,6 +555,7 @@ src/
   llm/cloud.ts            CloudProvider (any OpenAI-compatible /chat/completions API)
   llm/anthropic.ts        AnthropicProvider (native Messages API)
   llm/claudecode.ts       ClaudeCodeProvider (`claude -p` on a subscription)
+  orchestrator/layout.ts  layout gate: pages in headless Chrome at 3 widths
   mcp/bridge.ts           serves an agent's office tools to Claude Code over MCP
   llm/failover.ts         FailoverProvider: model chain, quota/budget switchover
   llm/index.ts            provider pool + withRetry: which model each role uses

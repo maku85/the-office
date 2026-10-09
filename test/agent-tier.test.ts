@@ -126,3 +126,13 @@ test("every model turn emits agent_turn with cost, reasoning and running totals"
   const usage = (events as UsageEvent[]).find((e) => e.type === "usage");
   assert.ok(Math.abs(usage!.costUsd! - 0.15) < 1e-9, "the task's usage event carries its cost");
 });
+
+test("agent_state carries a short label, never the whole prompt", async () => {
+  const { agent, events } = makeAgent(true);
+  const prompt = `Task from your manager: build the landing page\n\n${"context ".repeat(2000)}`;
+  await agent.runTask(prompt);
+  const labels = (events as Array<{ type: string; state?: string; task?: string }>)
+    .filter((e) => e.type === "agent_state" && e.state === "thinking")
+    .map((e) => e.task);
+  assert.deepEqual(labels, ["Task from your manager: build the landing page"]);
+});

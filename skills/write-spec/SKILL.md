@@ -24,6 +24,13 @@ designer's and developer's job.
   leaving it open.
 - Every feature must have at least one acceptance criterion.
 - Prefer 5–10 sharp criteria over 20 loose ones.
+- Only criteria the office can verify: by reading the files, or by its
+  automatic checks — pages load without script errors; in a real browser at
+  360 / 768 / 1440px there is no horizontal scroll and no cut-off or overlapping
+  control. **Never** a Lighthouse / performance score, load time, real device,
+  screen reader or "works in Safari": nobody here can measure those, so QA can
+  never approve them and the work loops. Put such wishes under Constraints as
+  guidance, not as acceptance criteria.
 
 ## Example criterion
 > 3. When the player presses R after "Game Over", the board, score and snake

@@ -6,6 +6,15 @@ import { costOf } from "../llm/pricing.ts";
 import { executeTool } from "../tools/exec.ts";
 import { mcpBridge } from "../mcp/bridge.ts";
 
+/** A short label for a task prompt (its first line) — what `agent_state.task`
+ *  carries. Prompts run to thousands of characters with the project context,
+ *  and the UI redraws every label every frame. */
+function taskLabel(task: string): string {
+  const line = task.split("\n").find((l) => l.trim()) ?? "";
+  const flat = line.replace(/\s+/g, " ").trim();
+  return flat.length > 100 ? `${flat.slice(0, 99)}…` : flat;
+}
+
 /** Appended to the brief of an agent whose loop runs in Claude Code. */
 const MCP_NOTE = `Your tools are the office's tools, served by the MCP server "office" — in
 your tool list they are named mcp__office__<tool> (e.g. mcp__office__write_file).
@@ -157,6 +166,7 @@ export class Agent implements AgentLike {
   async runTask(task: string, workspace?: string, run: RunOptions = {}): Promise<string> {
     const { id, bus, broker, tools } = this.opts;
     const provider = this.providerForRun(run);
+    const label = taskLabel(task);
     const ctx: ToolContext = {
       agent: id,
       bus,
@@ -171,8 +181,13 @@ export class Agent implements AgentLike {
       { role: "user", content: task },
     ];
 
-    this.emit({ type: "agent_state", agent: id, state: "thinking", task });
-    this.emit({ type: "log", agent: id, level: "info", text: `task: ${task}` });
+    this.emit({ type: "agent_state", agent: id, state: "thinking", task: label });
+    this.emit({
+      type: "log",
+      agent: id,
+      level: "info",
+      text: `task: ${task.length > 400 ? `${task.slice(0, 400)}…` : task}`,
+    });
     if (provider.model !== this.shownModel) {
       this.shownModel = provider.model;
       this.emit({ type: "agent_model", agent: id, model: provider.model, reason: "tier" });
@@ -227,7 +242,7 @@ export class Agent implements AgentLike {
                 },
                 newTurn,
               );
-              this.emit({ type: "agent_state", agent: id, state: "thinking", task });
+              this.emit({ type: "agent_state", agent: id, state: "thinking", task: label });
             },
             onQuota: (q) => this.emit({ type: "quota", source: "claude-code", ...q }),
           });
@@ -316,7 +331,7 @@ export class Agent implements AgentLike {
           messages.push({ role: "tool", tool_name: name, tool_call_id: callId, content: output });
         }
 
-        this.emit({ type: "agent_state", agent: id, state: "thinking", task });
+        this.emit({ type: "agent_state", agent: id, state: "thinking", task: label });
       }
 
       this.emit({

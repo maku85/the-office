@@ -13,6 +13,7 @@ import { type Vcs, slugify } from "./vcs.ts";
 import { smokeProjectIsolated, formatSmoke } from "./smoke.ts";
 import { lintProject, formatLint } from "./lint.ts";
 import { execTests, findTestable } from "./testgate.ts";
+import { type LayoutChecker, changedPages, formatLayout } from "./layout.ts";
 import { validatePlan } from "./planlint.ts";
 import path from "node:path";
 import * as fs from "node:fs";
@@ -160,6 +161,8 @@ export class Office {
   private recap: RecapCollector | null = null;
   /** last subscription quota report — the recap's "before" */
   private lastQuota: QuotaEvent | null = null;
+  /** real-browser layout gate (set via {@link enableLayoutCheck}) */
+  private layoutChecker: LayoutChecker | null = null;
   /** folder the Markdown recaps are saved to (set via {@link enableRecapFiles}) */
   private recapDir: string | null = null;
   /** agent id → role key, for the recap (hires keep theirs after dismissal) */
@@ -410,6 +413,11 @@ export class Office {
   /** Provide the factory the `hire_agent` tool uses to spawn specialists. */
   enableHiring(factory: HireFactory): void {
     this.hireFactory = factory;
+  }
+
+  /** Run the layout gate with `checker` (main.ts wires headless Chrome). */
+  enableLayoutCheck(checker: LayoutChecker): void {
+    this.layoutChecker = checker;
   }
 
   /** Save each goal's recap as Markdown in `dir`. Without it, recaps are only emitted. */
@@ -819,7 +827,60 @@ export class Office {
       const r = await this.runTestGate(task, tree);
       if (r) reports.push(r);
     }
+    if (this.layoutChecker && config.layout) {
+      const r = await this.runLayout(task, tree, since);
+      if (r) reports.push(r);
+    }
     return reports.length ? reports.join("\n\n") : null;
+  }
+
+  /** Load the pages the task changed in a real browser at each width. Returns
+   *  a rework report, or null. Never throws — a broken checker only warns. */
+  private async runLayout(task: Task, tree: string, since: number): Promise<string | null> {
+    const pages = changedPages(tree, since);
+    if (!pages.length) return null;
+    let report: string;
+    try {
+      const issues = await this.layoutChecker!(pages, config.layoutWidths);
+      if (!issues.length) return null;
+      report = formatLayout(issues, tree);
+    } catch (err) {
+      this.bus.emit({
+        type: "log",
+        level: "warn",
+        text: `layout check skipped: ${(err as Error).message}`,
+      });
+      return null;
+    }
+    this.bus.emit({
+      type: "review",
+      task: task.title,
+      by: "layout",
+      verdict: "changes",
+      feedback: report.slice(0, 300),
+    });
+    this.bus.emit({
+      type: "log",
+      agent: task.assignee,
+      level: "warn",
+      text: `layout check failed for "${task.title}" — sending back for rework`,
+    });
+    return `Layout check (pages loaded in a real browser):\n${report}`;
+  }
+
+  /** What the deterministic gates already verified — told to reviewers so they
+   *  don't hold work back over things only a browser could check. */
+  private autoChecksNote(): string {
+    const done: string[] = [];
+    if (config.smoke) done.push("every page loads without throwing (smoke)");
+    if (config.lint) done.push("every JS / JSON / Python file parses (lint)");
+    if (this.layoutChecker && config.layout) {
+      done.push(
+        `every page renders in a real browser at ${config.layoutWidths.join(" / ")}px with no horizontal scroll, no script errors, no cut-off or overlapping controls (layout)`,
+      );
+    }
+    if (config.testGate) done.push("the project's own tests pass (test gate)");
+    return done.length ? `Automatic checks this work already passed: ${done.join("; ")}.` : "";
   }
 
   /** Run the project's own tests in any package it produced. Returns a rework
@@ -976,6 +1037,11 @@ export class Office {
       }
     } catch {
       /* no projects/ dir yet */
+    }
+    // reviews (they pass goalId) learn what the automatic checks already covered
+    if (goalId) {
+      const note = this.autoChecksNote();
+      if (note) parts.push(note);
     }
     if (goalId && this.vcs) {
       try {

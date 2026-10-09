@@ -281,6 +281,15 @@ export const config = {
    *  `.json` (`JSON.parse`) it produced — parse only, nothing runs. A file that
    *  doesn't parse is rework, same as a broken page. Off with OFFICE_LINT=0. */
   lint: process.env.OFFICE_LINT !== "0",
+  /** After a task, open every HTML page it changed in headless Chrome at
+   *  `layoutWidths` and send back horizontal scroll, script errors, cut-off or
+   *  overlapping controls. On when Chrome is found (OFFICE_CHROME to point at
+   *  one); OFFICE_LAYOUT=0 to disable. */
+  layout: process.env.OFFICE_LAYOUT !== "0",
+  layoutWidths: (process.env.OFFICE_LAYOUT_WIDTHS || "360,768,1440")
+    .split(",")
+    .map((w) => Number(w.trim()))
+    .filter((w) => Number.isFinite(w) && w >= 200 && w <= 4000),
   /** MCP server config file (Claude-Desktop shape). Optional. */
   mcpConfig: path.resolve(
     process.env.OFFICE_MCP_CONFIG ?? path.join(process.cwd(), "mcp.config.json"),

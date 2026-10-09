@@ -17,6 +17,7 @@ import {
 } from "./llm/index.ts";
 import { loadMcpServers } from "./mcp/index.ts";
 import { preflight } from "./llm/preflight.ts";
+import { findChrome, makeChromeLayoutChecker } from "./orchestrator/layout.ts";
 import { Agent } from "./agents/agent.ts";
 import { ROLES } from "./agents/roles.ts";
 import { MANAGER_TIERS, MANAGER_VERIFY } from "./agents/prompts.ts";
@@ -48,6 +49,11 @@ async function main(): Promise<void> {
   if (skills.all.length) console.log(`skills → ${skills.all.map((s) => s.name).join(", ")}`);
   const office = new Office(bus, memory, vcs, skills);
   office.enableRecapFiles(path.join(config.workspace, ".office", "recaps"));
+  const chrome = config.layout ? findChrome() : null;
+  if (chrome) office.enableLayoutCheck(makeChromeLayoutChecker(chrome));
+  console.log(
+    `layout check: ${chrome ? `on (${path.basename(chrome)}, ${config.layoutWidths.join("/")}px)` : config.layout ? "off — no Chrome found (set OFFICE_CHROME)" : "off"}`,
+  );
   const memoryTools = makeMemoryTools(memory);
   const providerPool = makeProviderPool();
   // resolve every tier up front: a missing API key fails at boot, not mid-goal
