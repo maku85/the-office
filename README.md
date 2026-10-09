@@ -18,10 +18,11 @@ permission broker and git-backed goal isolation.
 goal she staffs up — `hire_team({template})` for a whole crew or
 `hire_agent({id, role, focus})` for a one-off. Hires walk in, take a free desk,
 do the work; while working they can `ask_manager({question})` if stuck (the
-manager answers; questions serialise). After each task the manager does a short
-check-in. When the goal is done everyone leaves and the office is back to just
+manager answers; questions serialise). With `OFFICE_CHECK_INS=1` the manager
+also does a short check-in after each task (off by default — it costs a manager
+run). When the goal is done everyone leaves and the office is back to just
 Carol. `OFFICE_SEED_TEAM=1` keeps a fixed Bob+Alice instead; `OFFICE_KEEP_HIRES=1`
-keeps hires around; `OFFICE_CHECK_INS=0` skips check-ins.
+keeps hires around.
 
 **Roles & pipeline** (`src/agents/roles.ts`) — consolidated, artifact-first, tuned
 for one-at-a-time local execution:
@@ -358,6 +359,17 @@ time / token cap, and prints + saves (`<workspace>/.office/ab/`) a table:
 success, median time and tokens, 5h quota spent, reworks, gate failures. Every
 recap also records the settings it ran with.
 
+**Token savings by default** — no per-task manager check-in (it was a whole
+top-model run for one log line; `OFFICE_CHECK_INS=1` brings it back); the
+end-of-goal status report is built from the task results, not written by the
+manager (`OFFICE_STATUS_REPORT=llm`); peer reviews run on the light tier, since
+the smoke / lint / layout gates cover the mechanics (`OFFICE_REVIEW_TIER=heavy`);
+a "verify / QA" task by the teammate who already reviews that work is marked
+covered instead of run twice; and a rework asks for targeted `edit_file` fixes
+of only the flagged problems instead of rewriting files. On the same simple
+landing-page goal: 10 → 5 agent runs, 162k → 110k tokens in, 12k → 8.6k out,
+2m07s → 1m08s (one run each — a direction, not a benchmark).
+
 **Project recap** — when a goal ends (done or failed) the office emits a
 `goal_recap` and the UI opens a summary: duration, how many agents and models
 worked on it, runs and model turns, tokens (in / out / from cache), the
@@ -565,7 +577,9 @@ built-in demo goal on boot).
 | `OFFICE_AUTOTASK` | `0` | `1` to submit a built-in demo goal ~1.5s after boot (default: start idle) |
 | `OFFICE_MAX_HIRES` | `5` | most specialists the manager may hire at once |
 | `OFFICE_KEEP_HIRES` | `0` | `1` to keep hires after their goal (default: they leave) |
-| `OFFICE_CHECK_INS` | `1` | `0` to skip the manager's per-task check-in |
+| `OFFICE_CHECK_INS` | `0` | `1` for the manager's one-line check-in after each task (a whole manager run per task) |
+| `OFFICE_STATUS_REPORT` | `plain` | `llm` to have the manager write the end-of-goal report (default: built from the results, no model call) |
+| `OFFICE_REVIEW_TIER` | `light` | model tier for peer reviews (QA); `heavy` for the reviewer's own tier |
 | `OFFICE_MAX_REVISIONS` | `2` | max rework cycles a reviewer / a deterministic gate can trigger |
 | `OFFICE_TASK_RETRIES` | `1` | re-run a worker turn that threw, with a "diagnose the root cause" prompt (`0` = off) |
 | `OFFICE_SMOKE` | `1` | `0` to skip loading produced HTML in a headless shim before review |

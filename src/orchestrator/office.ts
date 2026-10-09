@@ -14,7 +14,7 @@ import { smokeProjectIsolated, formatSmoke } from "./smoke.ts";
 import { lintProject, formatLint } from "./lint.ts";
 import { execTests, findTestable } from "./testgate.ts";
 import { type LayoutChecker, changedPages, formatLayout } from "./layout.ts";
-import { validatePlan } from "./planlint.ts";
+import { redundantChecks, validatePlan } from "./planlint.ts";
 import path from "node:path";
 import * as fs from "node:fs";
 import type { SkillRegistry } from "../skills/index.ts";
@@ -32,6 +32,7 @@ import {
   managerAnswerPrompt,
   checkInPrompt,
   managerTaskReviewPrompt,
+  reworkPrompt,
   seniorReviewPrompt,
   finalReviewPrompt,
   fixPlanPrompt,
@@ -671,7 +672,7 @@ export class Office {
         const project = await this.projectContext(tree);
         const base = workerPrompt(task, context, this.skills?.resolve(task.skills) ?? "", project);
         const prompt = feedback
-          ? `${base}\n\nYour previous attempt needs changes:\n${feedback}\n\nRevise it now.`
+          ? reworkPrompt(base, feedback)
           : retryNote
             ? retryPrompt(base, retryNote)
             : base;
@@ -1073,7 +1074,9 @@ export class Office {
     try {
       await this.awaitCapacity([this.manager?.id ?? "carol", task.reviewedBy ?? reviewer.id]);
       const project = await this.projectContext(tree, goalId);
-      await reviewer.runTask(reviewerPrompt(task, goalText, project), tree);
+      await reviewer.runTask(reviewerPrompt(task, goalText, project), tree, {
+        tier: config.reviewTier,
+      });
     } catch {
       return { verdict: "approve" };
     }
@@ -1285,6 +1288,20 @@ export class Office {
         this.bus.emit({ type: "log", level: "warn", text: `plan check: ${w}` });
       }
 
+      // 1c-ter. a "verify" task by the reviewer of that same work is a second
+      //         review — mark it covered instead of running it
+      for (const t of redundantChecks(this.queue)) {
+        t.status = "done";
+        t.result = `not needed — ${t.assignee} already reviews this work as its reviewer`;
+        this.emitTask(t);
+        this.bus.emit({
+          type: "log",
+          agent: this.manager.id,
+          level: "info",
+          text: `skipped "${t.title}": ${t.assignee} already reviews that work`,
+        });
+      }
+
       // 1d. optional human gate on the plan before anything runs. Off by default;
       //     a rejection with feedback triggers a bounded re-plan, then proceeds.
       const wantApproval = this.planApprovalByGoal.get(goal.id) ?? config.planApproval === "ask";
@@ -1330,7 +1347,13 @@ export class Office {
 
       // 2. execute, sequentially — highest priority first, respecting dependsOn
       const finished = new Set<string>(); // lowercased titles of tasks that succeeded
-      let failures = await this.executeTasks([...this.queue], finished, goal, tree);
+      for (const t of this.queue) if (t.status === "done") finished.add(t.title.toLowerCase());
+      let failures = await this.executeTasks(
+        this.queue.filter((t) => t.status !== "done"),
+        finished,
+        goal,
+        tree,
+      );
 
       // 2b. the manager's acceptance check before delivery; a rejection buys
       //     bounded fix-up rounds, still rejected after those = the goal fails
@@ -1338,13 +1361,24 @@ export class Office {
         failures = await this.acceptGoal(goal, tree, finished);
       }
 
-      // 3. review
-      const reviewContext = await this.recallBlock(goal.text);
-      const report = await this.manager.runTask(
-        reviewPrompt(goal.text, this.queue, reviewContext),
-        tree,
-      );
-      this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
+      // 3. status report — from the results by default (no model call)
+      let report: string;
+      if (config.statusReport === "llm") {
+        const reviewContext = await this.recallBlock(goal.text);
+        report = await this.manager.runTask(
+          reviewPrompt(goal.text, this.queue, reviewContext),
+          tree,
+        );
+        this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
+      } else {
+        report = plainReport(this.queue);
+        this.bus.emit({
+          type: "agent_message",
+          agent: this.manager.id,
+          target: "all",
+          text: report,
+        });
+      }
       await this.memory?.remember({
         kind: "decision",
         agent: this.manager.id,
@@ -1474,4 +1508,16 @@ export class Office {
       });
     }
   }
+}
+
+/** The end-of-goal status report, from the results — no model call. */
+export function plainReport(tasks: Task[]): string {
+  const done = tasks.filter((t) => t.status === "done").length;
+  const line = (t: Task) => {
+    const res = (t.result ?? "").replace(/\s+/g, " ").trim();
+    const first = res.split(/(?<=[.!?])\s/)[0] ?? "";
+    const tail = first ? ` — ${first.slice(0, 160)}` : "";
+    return `${t.status === "done" ? "✓" : "✗"} ${t.title} (${t.assignee})${tail}`;
+  };
+  return [`${done}/${tasks.length} task(s) done.`, ...tasks.map(line)].join("\n");
 }

@@ -895,8 +895,15 @@ test("assign_task is ignored once the planning window is closed", async () => {
     workers: [fakeWorker("bob", [])],
   });
 
-  office.submitGoal("g");
-  await tick(120);
+  // a check-in is a later manager turn that could try to sneak a task in
+  const prev = config.checkIns;
+  config.checkIns = true;
+  try {
+    office.submitGoal("g");
+    await tick(120);
+  } finally {
+    config.checkIns = prev;
+  }
 
   const titles = (events as TaskUpdateEvent[])
     .filter((e) => e.type === "task_update")
@@ -1148,9 +1155,17 @@ test("every manager turn in a goal runs in the goal's worktree (no scaffold on m
     },
   };
   office.setTeam({ manager, workers: [fakeWorker("bob", [])] });
-  office.submitGoal("g");
-  await tick(150);
-  assert.ok(seen.length >= 2, "planning + report at least");
+  const prev = { checkIns: config.checkIns, report: config.statusReport };
+  config.checkIns = true;
+  config.statusReport = "llm";
+  try {
+    office.submitGoal("g");
+    await tick(150);
+  } finally {
+    config.checkIns = prev.checkIns;
+    config.statusReport = prev.report;
+  }
+  assert.ok(seen.length >= 3, "planning + check-in + report");
   assert.ok(
     seen.every((ws) => ws === config.workspace),
     `manager turns got: ${JSON.stringify(seen)}`,
@@ -1196,4 +1211,71 @@ test("task_update carries its goal, reviewer and rework count (for the task boar
   assert.ok(updates.every((u) => u.reviewedBy === "qa"));
   assert.equal(updates.at(-1)!.status, "done");
   assert.equal(updates.at(-1)!.revisions, 1);
+});
+
+test("cheap defaults: no check-ins, a plain status report, light-tier reviews, targeted rework", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  const managerPrompts: string[] = [];
+  const workerRuns: Array<{ prompt: string; tier?: string }> = [];
+  const manager: AgentLike = {
+    id: "carol",
+    describe: () => "carol (manager)",
+    async runTask(p) {
+      managerPrompts.push(p);
+      if (/A new goal has come in/.test(p)) {
+        office.enqueue({ title: "Build landing", details: "d", assignee: "bob", reviewedBy: "qa" });
+        office.enqueue({
+          title: "Verifica QA",
+          details: "d",
+          assignee: "qa",
+          dependsOn: ["Build landing"],
+        });
+      }
+      return "planned";
+    },
+  };
+  const bob: AgentLike = {
+    id: "bob",
+    describe: () => "bob (developer)",
+    async runTask(p, _ws, opts) {
+      workerRuns.push({ prompt: p, tier: opts?.tier });
+      return "built it.";
+    },
+  };
+  let reviews = 0;
+  const qa: AgentLike = {
+    id: "qa",
+    describe: () => "qa (QA)",
+    async runTask(p, _ws, opts) {
+      workerRuns.push({ prompt: p, tier: opts?.tier });
+      if (/You are reviewing/.test(p)) {
+        office.recordReview(reviews++ === 0 ? "changes" : "approve", "1. typo — index.html");
+      }
+      return "checked";
+    },
+  };
+  office.setTeam({ manager, workers: [bob, qa] });
+  office.submitGoal("g");
+  await tick(250);
+
+  assert.equal(managerPrompts.length, 1, "only planning — no check-ins, no LLM status report");
+  const reviewRuns = workerRuns.filter((r) => /You are reviewing/.test(r.prompt));
+  assert.ok(reviewRuns.length >= 1 && reviewRuns.every((r) => r.tier === "light"));
+  const rework = workerRuns.find((r) => /\[REWORK\]/.test(r.prompt));
+  assert.ok(rework, "the rework prompt asks for targeted edits");
+  assert.match(rework!.prompt, /use edit_file for\ntargeted replacements/);
+  assert.ok(
+    !workerRuns.some((r) => /Verifica QA/.test(r.prompt)),
+    "the duplicate QA task never ran",
+  );
+  const skipped = (events as TaskUpdateEvent[]).find(
+    (e) => e.type === "task_update" && e.title === "Verifica QA" && e.status === "done",
+  );
+  assert.match(skipped?.result ?? "", /already reviews this work/);
+  const report = events.find((e) => e.type === "agent_message" && e.agent === "carol");
+  assert.match(
+    (report as { text: string }).text,
+    /^2\/2 task\(s\) done\.\n✓ Build landing \(bob\) — built it\./,
+  );
 });

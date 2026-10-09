@@ -17,7 +17,9 @@ as few tasks as the goal genuinely needs.
 
 Typical pipeline: analyst (SPEC) → designer (DESIGN) → developer (build) →
 writer (docs). Skip stages the goal does not need. When you assign the build
-task, set "reviewedBy" to qa so the code is checked against the SPEC.
+task, set "reviewedBy" to qa so the code is checked against the SPEC. That
+review IS the QA check: do NOT also create a separate "verify" / "QA" task for
+the same work — it would check it twice.
 When a task needs another's output, set "dependsOn" to the exact earlier task
 titles (e.g. the build task dependsOn the SPEC and DESIGN tasks); tasks run one
 at a time, so order matters. Use "priority": "high" for the critical path.
@@ -218,6 +220,22 @@ ${contextSection(skills, "Playbooks for this task — follow them:")}${contextSe
 )}Do the work now by CALLING TOOLS. If the task asks for a file, you must actually
 create it with write_file — do not just describe it. When the work is really
 done, reply with a short plain-text summary and no tool call.`;
+}
+
+/** The worker prompt again after a review or a check sent the work back. The
+ *  files are already on disk: fix only what was flagged, with targeted edits —
+ *  rewriting whole files is the most expensive thing a rework can do. */
+export function reworkPrompt(base: string, feedback: string): string {
+  return `${base}
+
+[REWORK] Your previous attempt is already on disk. It was sent back for these
+problems:
+${feedback}
+
+Fix ONLY these. Read just the files you need to change, then use edit_file for
+targeted replacements; use write_file only if a file must be replaced entirely.
+Don't redo or restyle work nobody flagged. Then reply with a short summary of
+what you changed.`;
 }
 
 /** The worker prompt again, prefixed with a "diagnose the root cause" protocol,

@@ -261,8 +261,16 @@ export const config = {
   /** Rework / retry attempts of a light-tier task run on the heavy tier.
    *  OFFICE_ESCALATE=0 keeps every attempt on the task's own tier. */
   escalate: process.env.OFFICE_ESCALATE !== "0",
-  /** Manager does a short check-in after each task (skipped while it reviews tasks). */
-  checkIns: process.env.OFFICE_CHECK_INS !== "0",
+  /** Manager writes a one-line check-in after each task. Off by default: it is a
+   *  whole manager run (on the top model) for a log line. OFFICE_CHECK_INS=1. */
+  checkIns: process.env.OFFICE_CHECK_INS === "1",
+  /** The end-of-goal status report: "plain" (default) is built from the task
+   *  results with no model call; "llm" has the manager write it. */
+  statusReport: process.env.OFFICE_STATUS_REPORT === "llm" ? ("llm" as const) : ("plain" as const),
+  /** Model tier for a peer review turn (QA checking a task). Light by default:
+   *  the smoke / lint / layout gates already cover the mechanical checks.
+   *  OFFICE_REVIEW_TIER=heavy for the reviewer's own tier. */
+  reviewTier: process.env.OFFICE_REVIEW_TIER === "heavy" ? ("heavy" as const) : ("light" as const),
   /** How often to sample machine + Ollama state for the UI (ms). 0 disables. */
   systemPollMs: Number(process.env.OFFICE_SYSTEM_POLL_MS ?? 4000),
   /** Pause between LLM turns while the machine is overloaded. */

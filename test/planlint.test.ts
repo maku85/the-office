@@ -63,3 +63,32 @@ test("a non-build goal is not expected to have a developer task", () => {
   );
   assert.deepEqual(w, []);
 });
+
+test("redundantChecks: a 'verify' task by the reviewer of that work is a second review", async () => {
+  const { redundantChecks } = await import("../src/orchestrator/planlint.ts");
+  const build = { title: "Build landing", assignee: "developer", reviewedBy: "qa" };
+  const spec = { title: "SPEC e DESIGN", assignee: "designer" };
+  // depends on the build qa already reviews → redundant
+  const verify = { title: "Verifica QA landing", assignee: "qa", dependsOn: ["Build landing"] };
+  assert.deepEqual(redundantChecks([spec, build, verify]), [verify]);
+  // no dependsOn: redundant only if qa reviews every other task
+  const loose = { title: "QA check", assignee: "qa" };
+  assert.deepEqual(redundantChecks([build, loose]), [loose]);
+  assert.deepEqual(redundantChecks([spec, build, loose]), [], "the SPEC isn't reviewed by qa");
+  // work nobody reviews still gets its QA task; non-check titles are never dropped
+  assert.deepEqual(
+    redundantChecks([
+      { title: "Build", assignee: "dev" },
+      { title: "Test plan", assignee: "qa", dependsOn: ["Build"] },
+    ]),
+    [],
+  );
+  assert.deepEqual(
+    redundantChecks([
+      build,
+      { title: "Write REVIEW.md template", assignee: "writer", dependsOn: ["Build landing"] },
+    ]),
+    [],
+    "only the reviewer's own task counts",
+  );
+});
