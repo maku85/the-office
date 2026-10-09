@@ -10,7 +10,7 @@ import type {
 import { RecapCollector, formatRecap } from "./recap.ts";
 import { type Memory, formatMemories } from "./memory.ts";
 import { type Vcs, slugify } from "./vcs.ts";
-import { smokeProject, formatSmoke } from "./smoke.ts";
+import { smokeProjectIsolated, formatSmoke } from "./smoke.ts";
 import { lintProject, formatLint } from "./lint.ts";
 import { execTests, findTestable } from "./testgate.ts";
 import { validatePlan } from "./planlint.ts";
@@ -897,10 +897,10 @@ export class Office {
    *  report if any page throws on load, or null if they all run (or there are
    *  none). Never throws — a broken checker must not block the office. */
   private runSmoke(task: Task, tree: string, since: number): string | null {
-    let failed: ReturnType<typeof smokeProject>;
+    let failed: ReturnType<typeof smokeProjectIsolated>;
     try {
       const wantsCanvas = /\bcanvas\b/i.test(`${task.title} ${task.details}`);
-      failed = smokeProject(tree, since, { canvas: wantsCanvas }).filter((r) => !r.ok);
+      failed = smokeProjectIsolated(tree, since, { canvas: wantsCanvas }).filter((r) => !r.ok);
     } catch (err) {
       this.bus.emit({
         type: "log",

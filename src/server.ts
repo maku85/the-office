@@ -36,6 +36,22 @@ const MIME: Record<string, string> = {
  */
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
+/** Browsers send an Origin on WebSocket upgrades and don't apply CORS to them,
+ *  so any open web page could otherwise drive the office (submit goals,
+ *  approve shell commands, read file contents off the feed). Only the office's
+ *  own page — or a non-browser client with no Origin — may connect. */
+export function originAllowed(origin: string | undefined, host: string, port: number): boolean {
+  if (!origin) return true;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  const hosts = new Set(["localhost", "127.0.0.1", "[::1]", host]);
+  return u.protocol === "http:" && hosts.has(u.hostname) && Number(u.port) === port;
+}
+
 /** POST /mcp/<token> — JSON-RPC to the {@link mcpBridge}. Loopback only; the
  *  token (one per agent run) picks the agent whose tools are exposed. */
 function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, token: string): void {
@@ -86,6 +102,7 @@ function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, token: s
 
 export function startServer(
   port: number,
+  host: string,
   bus: Bus,
   broker: PermissionBroker,
   onCommand: (text: string, opts?: { planApproval?: boolean }) => void,
@@ -139,7 +156,10 @@ export function startServer(
     fs.createReadStream(file).pipe(res);
   });
 
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({
+    server,
+    verifyClient: ({ origin }: { origin?: string }) => originAllowed(origin, host, port),
+  });
   wss.on("connection", (ws: WebSocket) => {
     ws.send(JSON.stringify({ type: "snapshot", events: bus.recent() }));
 
@@ -171,8 +191,14 @@ export function startServer(
     });
   });
 
-  server.listen(port, () => {
-    console.log(`the office → http://localhost:${port}`);
+  server.listen(port, host, () => {
+    const shown = host === "127.0.0.1" ? "localhost" : host;
+    console.log(`the office → http://${shown}:${port}`);
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+      console.warn(
+        `[security] listening on ${host}: anyone who reaches it can submit goals and approve commands`,
+      );
+    }
   });
   return server;
 }

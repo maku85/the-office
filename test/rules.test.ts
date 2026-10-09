@@ -28,7 +28,6 @@ test("no-path safe commands auto-run", () => {
     "date",
     "echo hello",
     "node --version",
-    "npm test",
     "git status",
     "git diff HEAD~1",
     "git log --oneline",
@@ -91,5 +90,35 @@ test("non-shell tools get no opinion from the default rules", () => {
       rule.match({ agent: "x", tool: "write_file", key: "w", detail: "anything", cwd: WS }),
       null,
     );
+  }
+});
+
+test("auto-allow holes stay closed: secrets, code, writes, outside reads", () => {
+  for (const cmd of [
+    "env", // prints API keys
+    "printenv OFFICE_CLOUD_API_KEY",
+    "npm test", // runs project code
+    "git diff --no-index /etc/hosts README.md",
+    "git diff --no-index ~/.ssh/id_rsa x",
+    "git log --output=/tmp/x",
+    "git log --output /tmp/x",
+    "git -C /etc status",
+    "git -c core.pager=sh log",
+    "git show --ext-diff",
+    "grep -f/etc/passwd x", // attached value smuggles a path
+    "sort -o .git/hooks/pre-commit notes.md",
+    "uniq notes.md .git/hooks/post-commit",
+    "rg --pre sh TODO",
+    "tree -o out.txt",
+  ]) {
+    assert.equal(decide(cmd), "ask", cmd);
+  }
+  // still convenient
+  for (const cmd of [
+    "git log main..dev --oneline",
+    "git diff HEAD~1 --stat",
+    "git log --format=%H",
+  ]) {
+    assert.equal(decide(cmd), "allow", cmd);
   }
 });

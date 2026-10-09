@@ -9,34 +9,51 @@ import type { Tool, ToolContext } from "./index.ts";
 const pexec = promisify(execFile);
 
 /** Resolve `p` under the workspace, refusing anything that escapes it —
- *  including via a symlinked parent directory. */
-async function resolveInWorkspace(workspace: string, p: unknown): Promise<string> {
+ *  including via a symlinked parent directory or a symlink as the target
+ *  itself (read / write would otherwise follow it out). */
+export async function resolveInWorkspace(workspace: string, p: unknown): Promise<string> {
   const rel = typeof p === "string" && p.length > 0 ? p : ".";
   const resolved = path.resolve(workspace, rel);
   if (resolved !== workspace && !resolved.startsWith(workspace + path.sep)) {
     throw new Error(`path escapes the workspace: ${rel}`);
   }
   if (resolved !== workspace) {
+    const wsReal = await fs.realpath(workspace);
+    const inside = (real: string) => real === wsReal || real.startsWith(wsReal + path.sep);
     try {
-      const wsReal = await fs.realpath(workspace);
-      const parentReal = await fs.realpath(path.dirname(resolved));
-      if (parentReal !== wsReal && !parentReal.startsWith(wsReal + path.sep)) {
+      if (!inside(await fs.realpath(path.dirname(resolved)))) {
         throw new Error(`path escapes the workspace via symlink: ${rel}`);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
     }
+    // the target itself: an existing symlink must not point outside
+    try {
+      if (!inside(await fs.realpath(resolved))) {
+        throw new Error(`path escapes the workspace via symlink: ${rel}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      // ENOENT on an existing *link* = a dangling symlink: refuse, a write would create its target
+      const st = await fs.lstat(resolved).catch(() => null);
+      if (st?.isSymbolicLink()) throw new Error(`refusing to follow a dangling symlink: ${rel}`);
+    }
   }
   return resolved;
 }
 
-/** Throw unless the agent is allowed to write to this relative path. */
-function assertWritable(ctx: ToolContext, rel: unknown): void {
+/** Throw unless the agent is allowed to write to this relative path. Never
+ *  inside a `.git` directory: a planted hook or config (core.fsmonitor, …)
+ *  runs code the next time someone uses git there. */
+export function assertWritable(ctx: ToolContext, rel: unknown): void {
   const roots = ctx.writeRoots;
   if (roots.length === 0) {
     throw new Error(`${ctx.agent} has no write access`);
   }
   const norm = path.normalize(String(rel ?? "")).replace(/^(\.\/)+/, "");
+  if (norm.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git")) {
+    throw new Error(`writing inside a .git directory is not allowed (got "${rel}")`);
+  }
   if (!roots.some((root) => norm === root.replace(/\/$/, "") || norm.startsWith(root))) {
     throw new Error(`${ctx.agent} may only write under: ${roots.join(", ")} (got "${rel}")`);
   }

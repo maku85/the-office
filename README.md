@@ -355,22 +355,51 @@ recall, incl. the manager hiring a designer + QA mid-goal) have been exercised.
 
 ## Safety / isolation
 
-- **File tools** (`read/write/append/edit/list_files`) are hard-confined to
-  `workspace/` — including against a symlinked parent directory (`realpath`
-  check). Writes (and `edit_file`) are further limited to each agent's
-  `writeRoots` (`projects/`, `shared/`); the manager cannot write at all.
-- **`run_tests`** is opt-in (`OFFICE_ALLOW_SHELL=1`) and runs a *fixed* command
-  (`OFFICE_TEST_CMD`) agents cannot parameterise — but it still executes the
-  project's own test code, so keep `workspace/` a throwaway tree (see below).
+**With the defaults (`OFFICE_ALLOW_SHELL` unset), nothing an agent does can
+read, write or delete outside `workspace/`.** Every path in or out goes through
+the checks below, each covered by `test/confinement.test.ts`.
+
+- **File tools** (`read/write/append/edit/list_files`) are hard-confined to the
+  goal's worktree inside `workspace/`: `..` and absolute paths are refused, and
+  `realpath` checks both the parent directory **and the target itself**, so a
+  symlink pointing outside (or a dangling one) can't be read or written through.
+  Writes are further limited to each agent's `writeRoots` (`projects/`,
+  `shared/`) and **never inside a `.git` directory** (a planted hook or
+  `core.fsmonitor` would run code the next time someone uses git there). The
+  manager can't write at all. There is no delete tool.
+- **Smoke gate** — agent-written page scripts run in a `node:vm` shim, which is
+  *not* a security boundary, so the check runs in a **child process under
+  Node's permission model**: it may read only the office source and the
+  project, can't write, spawn processes or load addons, and gets an empty
+  environment (no API keys). The lint gate only parses (`node --check`,
+  `py_compile`), it never executes.
+- **Claude Code runtime** — `claude -p` runs with no built-in tools
+  (`--tools ""`), no user settings or MCP servers (`--restricted
+  --strict-mcp-config`): its only tools are the office tools above, over the
+  loopback MCP bridge. (The CLI itself keeps its own state under `~/.claude`.)
+- **The UI server** listens on `127.0.0.1` only (`OFFICE_HOST` to change it —
+  then anyone who reaches it can submit goals and approve commands) and refuses
+  WebSocket connections from any other web origin, so a page open in your
+  browser can't drive the office or read its feed.
 - **git** stays inside `workspace/`'s own repo — separate from this project's.
-- **`run_shell` is opt-in** (`OFFICE_ALLOW_SHELL=1`) and, when on, is only
-  `cwd`-scoped, not jailed. Destructive patterns (`rm -rf`, `sudo`, `curl … | sh`)
-  are hard-blocked. No-path commands (`pwd`, `git status`, `npm test`, …) auto-run.
-  File readers (`cat`, `grep`, `ls`, …) auto-run **only if every path argument
-  resolves inside the workspace and there are no shell metacharacters**;
-  anything else — including `find` — needs human approval, which **auto-denies
-  after `OFFICE_APPROVAL_TIMEOUT` seconds** if unanswered.
-- No outbound network unless you add an MCP fetch server.
+- No outbound network unless you add an MCP fetch server. **MCP servers you add
+  in `mcp.config.json` run with your permissions** — a filesystem server pointed
+  outside `workspace/` widens what agents can reach.
+
+**`OFFICE_ALLOW_SHELL=1` gives up that guarantee.** It enables:
+- **`run_shell`** — `cwd`-scoped, **not jailed**. Destructive patterns
+  (`rm -r…`, `sudo`, `curl … | sh`) are hard-blocked. Auto-run without asking:
+  no-path commands (`pwd`, `date`, `echo` …), read-only git (`status`, `log`,
+  `show`, `diff`, `rev-parse` — but not with `--no-index`, `--output`, `-C`,
+  `-c` …) and file readers (`cat`, `grep`, `ls` …) when every path stays in the
+  workspace, flags carry no attached value and there are no shell
+  metacharacters. Everything else — `env`, `npm test`, `find` — needs your
+  approval (auto-denied after `OFFICE_APPROVAL_TIMEOUT`). **An approved command
+  runs with your full user permissions.**
+- **`run_tests` / the test gate** — run `OFFICE_TEST_CMD` in the project: that
+  executes agent-written code with your user permissions, unconfined.
+Keep shell off unless you need it, and treat generated code as untrusted
+before running it yourself.
 
 **Resilience**: a task whose turn throws is re-run up to `OFFICE_TASK_RETRIES`
 times with a diagnosis prompt; still failing, it fails its goal — the branch is
@@ -426,6 +455,7 @@ built-in demo goal on boot).
 | var | default | meaning |
 |-----|---------|---------|
 | `OFFICE_PORT` | `4317` | UI port |
+| `OFFICE_HOST` | `127.0.0.1` | interface the UI listens on — anything else lets others on that network drive the office |
 | `OFFICE_MODEL` | `qwen3:8b` | local model for any role without a tier / override |
 | `OFFICE_PROFILE` | `local` | `anthropic` / `openai` — preset models for the three tiers (see *Cloud profiles*) and manager verification on |
 | `OFFICE_MODEL_TOP` | *(= heavy tier)* | the manager's tier |

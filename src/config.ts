@@ -63,6 +63,9 @@ for (const [k, v] of Object.entries(process.env)) {
 export const config = {
   /** HTTP + WebSocket port for the office UI. */
   port: Number(process.env.OFFICE_PORT ?? 4317),
+  /** Interface the UI listens on. Loopback by default: anyone who can reach
+   *  the socket can submit goals and approve shell commands. */
+  host: process.env.OFFICE_HOST || "127.0.0.1",
   /** Ollama server. */
   ollamaHost: process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434",
   /** Default local brain for any role without a tier or explicit override. */

@@ -182,6 +182,7 @@ async function main(): Promise<void> {
 
   startServer(
     config.port,
+    config.host,
     bus,
     broker,
     (text, opts) => office.submitGoal(text, opts),

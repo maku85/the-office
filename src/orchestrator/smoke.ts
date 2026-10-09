@@ -15,6 +15,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import vm from "node:vm";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 export interface SmokeResult {
   file: string;
@@ -410,4 +412,48 @@ export function formatSmoke(results: SmokeResult[]): string {
     for (const w of r.warnings) lines.push(`⚠ ${name}: ${w}`);
   }
   return lines.join("\n");
+}
+
+const RUNNER = fileURLToPath(new URL("./smoke-runner.ts", import.meta.url));
+const SRC_DIR = path.dirname(path.dirname(RUNNER));
+
+/** `--permission` (Node ≥ 22.13) or its earlier experimental name. */
+function permissionFlag(): string {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major > 22 || (major === 22 && minor >= 13) ? "--permission" : "--experimental-permission";
+}
+
+/**
+ * {@link smokeProject} in a child process under Node's permission model — the
+ * one the office runs. `node:vm` is not a security boundary: a page script can
+ * reach the host's `process` through any object handed to the shim. Here the
+ * child may only read the office's own source and the project being checked;
+ * it cannot write files, spawn processes or load addons, and gets an empty
+ * environment (no API keys). Throws if the child itself fails.
+ */
+export function smokeProjectIsolated(
+  root: string,
+  sinceMs = 0,
+  expect: { canvas?: boolean } = {},
+): SmokeResult[] {
+  const rootReal = fs.realpathSync(root);
+  const out = execFileSync(
+    process.execPath,
+    [
+      permissionFlag(),
+      `--allow-fs-read=${SRC_DIR}`,
+      `--allow-fs-read=${rootReal}`,
+      "--experimental-strip-types",
+      "--no-warnings",
+      RUNNER,
+    ],
+    {
+      input: JSON.stringify({ root: rootReal, since: sinceMs, expect }),
+      env: {},
+      timeout: 60_000,
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  return JSON.parse(out.toString("utf8")) as SmokeResult[];
 }
