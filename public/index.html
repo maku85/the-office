@@ -53,7 +53,9 @@
           </div>
 
           <div class="block" data-block="tasks">
-            <h2>Task board <span class="count" id="tasks-count"></span></h2>
+            <h2>Task board <span class="count" id="tasks-count"></span>
+              <button class="toggle open-board" type="button" title="open the task board">open ⤢</button>
+            </h2>
             <ul id="tasks"><li class="empty">no tasks yet</li></ul>
           </div>
 
@@ -87,6 +89,18 @@
         </form>
       </aside>
     </main>
+    <div id="board-view" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="board-title">
+        <header>
+          <h2 id="board-title">Task board</h2>
+          <nav class="tabs" aria-label="Goals"></nav>
+          <button class="close" type="button" title="close (Esc)">×</button>
+        </header>
+        <div class="goal-line"></div>
+        <div class="columns"></div>
+      </div>
+    </div>
+
     <div id="recap" hidden>
       <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="recap-title">
         <header>

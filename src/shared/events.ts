@@ -99,6 +99,12 @@ export interface TaskUpdateEvent {
   dependsOn?: string[];
   /** model tier the manager picked for this task (unset = the role's default) */
   tier?: "heavy" | "light";
+  /** the goal this task belongs to */
+  goalId?: string;
+  /** teammate who checks it before it counts */
+  reviewedBy?: AgentId;
+  /** rework cycles so far */
+  revisions?: number;
 }
 
 export interface ReviewEvent {

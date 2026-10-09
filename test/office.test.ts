@@ -1176,3 +1176,24 @@ test("a goal whose branch can't be merged is failed, not done", async () => {
   assert.deepEqual(statusesFor(events, "unmergeable").at(-1), "failed");
   assert.ok(events.some((e) => e.type === "log" && /could not be merged into main/.test(e.text)));
 });
+
+test("task_update carries its goal, reviewer and rework count (for the task board)", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  office.setTeam({
+    manager: fakeManager(office, [{ to: "bob", title: "build", reviewedBy: "qa" }]),
+    workers: [fakeWorker("bob", []), fakeReviewer(office, ["changes", "approve"])],
+  });
+  office.submitGoal("board goal");
+  await tick(200);
+  const goalId = (events as GoalUpdateEvent[]).find((e) => e.type === "goal_update")!.goalId;
+  const updates = (events as TaskUpdateEvent[]).filter((e) => e.type === "task_update");
+  assert.ok(updates.length > 0);
+  assert.ok(
+    updates.every((u) => u.goalId === goalId),
+    "every update names its goal",
+  );
+  assert.ok(updates.every((u) => u.reviewedBy === "qa"));
+  assert.equal(updates.at(-1)!.status, "done");
+  assert.equal(updates.at(-1)!.revisions, 1);
+});

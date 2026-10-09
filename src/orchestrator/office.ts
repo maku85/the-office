@@ -149,6 +149,8 @@ export class Office {
   private readonly hired = new Map<string, string>(); // id -> desk
   private pendingReview: ReviewVerdict | null = null;
   private activeGoalText: string | null = null;
+  /** the running goal's id — stamped on every task_update */
+  private activeGoalId: string | null = null;
   /** the running goal's worktree — every manager turn works there too, so a
    *  create_project scaffold lands on the goal branch, never on main */
   private activeTree: string | null = null;
@@ -596,6 +598,9 @@ export class Office {
       priority: task.priority,
       dependsOn: task.dependsOn,
       tier: task.tier,
+      goalId: this.activeGoalId ?? undefined,
+      reviewedBy: task.reviewedBy,
+      revisions: task.revisions,
     });
   }
 
@@ -1230,6 +1235,7 @@ export class Office {
     try {
       this.queue = [];
       this.activeGoalText = goal.text;
+      this.activeGoalId = goal.id;
       this.bus.emit({ type: "log", level: "info", text: `goal: ${goal.text}` });
 
       // isolated worktree for this goal (or the shared workspace if VCS is off)
@@ -1413,6 +1419,7 @@ export class Office {
       return failures === 0;
     } finally {
       this.activeTree = null;
+      this.activeGoalId = null;
       goal.usage = this.summariseUsage(Date.now() - goalStart);
       this.goalUsage = null;
       this.emitRecap(goal, outcome, Date.now() - goalStart);

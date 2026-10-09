@@ -19,6 +19,7 @@ const cardEl = document.getElementById("agent-card");
 const teamEl = document.getElementById("team");
 const logDetailsBox = document.getElementById("log-details");
 const recapEl = document.getElementById("recap");
+const boardEl = document.getElementById("board-view");
 
 const TASK_GLYPH = {
   queued: "▪",
@@ -39,6 +40,7 @@ const memories = new Map(); // id -> { kind, agent, text }
 const goalUsage = new Map(); // goalId -> { text, inputTokens, outputTokens, ms, costUsd? }
 const plans = new Map(); // requestId -> { goalId, round, tasks }
 const recaps = new Map(); // goalId -> goal_recap event
+const taskReviews = new Map(); // task title -> [{ by, verdict, feedback, at }]
 let replaying = false; // true while a snapshot is replayed (don't pop dialogs)
 
 /* ---------- notification sounds (WebAudio, no files) ---------- */
@@ -259,6 +261,10 @@ window.addEventListener("keydown", (e) => {
     closeRecap();
     return;
   }
+  if (e.key === "Escape" && !boardEl.hidden) {
+    closeBoard();
+    return;
+  }
   if (e.key === "Escape" && selectedAgent && document.activeElement !== commandInput) {
     renderer.select(null);
     selectAgent(null);
@@ -438,6 +444,168 @@ function renderTeam() {
       );
     }
     teamEl.append(li);
+  }
+}
+
+/* ---------- task board (click the whiteboard) ---------- */
+
+let boardGoal = null; // goalId shown on the board ("" = tasks with no goal id)
+let boardQueued = false;
+function queueBoard() {
+  if (boardEl.hidden || boardQueued) return;
+  boardQueued = true;
+  requestAnimationFrame(() => {
+    boardQueued = false;
+    renderBoard();
+  });
+}
+
+/** Goals that have tasks, newest last; the running one is the default. */
+function boardGoals() {
+  const ids = [];
+  for (const t of tasks.values()) {
+    const g = t.goalId ?? "";
+    if (!ids.includes(g)) ids.push(g);
+  }
+  return ids;
+}
+
+function openBoard(goalId) {
+  const ids = boardGoals();
+  const active = [...goals.entries()].find(([id, g]) => g.status === "active" && ids.includes(id));
+  boardGoal = goalId ?? active?.[0] ?? ids.at(-1) ?? null;
+  boardEl.hidden = false;
+  renderBoard();
+}
+
+function closeBoard() {
+  boardEl.hidden = true;
+}
+boardEl.querySelector(".close").addEventListener("click", closeBoard);
+boardEl.addEventListener("click", (e) => {
+  if (e.target === boardEl) closeBoard();
+});
+document.querySelector(".open-board").addEventListener("click", () => openBoard());
+setInterval(() => {
+  if (!boardEl.hidden) queueBoard(); // elapsed times tick
+}, 1000);
+
+const COLUMNS = [
+  { key: "todo", title: "To do", statuses: ["queued"] },
+  { key: "doing", title: "In progress", statuses: ["active", "reviewing", "revision"] },
+  { key: "done", title: "Done", statuses: ["done"] },
+  { key: "failed", title: "Failed", statuses: ["failed"] },
+];
+const PRIO_LABEL = { high: "↑ high", low: "↓ low" };
+
+function taskCard(t) {
+  const a = agents.get(t.assignee);
+  const colour = a?.sheetPal?.shirt;
+  const card = el("article", { className: `task ${t.status}` });
+  if (colour) card.style.borderLeftColor = colour;
+  card.title = "click: open this agent's card";
+  card.onclick = () => {
+    if (!agents.has(t.assignee)) return;
+    closeBoard();
+    renderer.select(t.assignee);
+    selectAgent(t.assignee);
+  };
+
+  const top = el("div", { className: "top" }, el("span", { className: "title" }, t.title));
+  if (PRIO_LABEL[t.priority])
+    top.append(el("span", { className: `prio ${t.priority}` }, PRIO_LABEL[t.priority]));
+  card.append(top);
+
+  const who = el("span", { className: "who" }, t.assignee);
+  if (colour) who.style.color = colour;
+  const meta = [t.tier ? `${t.tier} model` : "", a ? shortModel(a.modelLabel || a.model) : ""]
+    .filter(Boolean)
+    .join(" · ");
+  const time = t.startedAt ? fmtElapsed((t.endedAt ?? Date.now()) - t.startedAt) : "";
+  card.append(
+    el("div", { className: "meta" }, who, meta ? ` · ${meta}` : "", time ? ` · ${time}` : ""),
+  );
+
+  // where it stands, in words
+  const reviews = taskReviews.get(t.title) ?? [];
+  const last = reviews.at(-1);
+  let state = "";
+  if (t.status === "queued") {
+    const waits = (t.dependsOn ?? []).filter(
+      (d) => ![...tasks.values()].some((x) => x.title === d && x.status === "done"),
+    );
+    state = waits.length ? `waits for: ${waits.join(", ")}` : "ready to start";
+  } else if (t.status === "active") {
+    const ag = agents.get(t.assignee);
+    state = ag?.action ? `${ag.action.kind === "tool" ? "→" : "💭"} ${ag.action.text}` : "working";
+  } else if (t.status === "reviewing") {
+    state = `in review${t.reviewedBy ? ` by ${t.reviewedBy}` : ""}`;
+  } else if (t.status === "revision") {
+    state = `rework ${t.revisions || 1}${last && last.verdict !== "approve" ? ` — sent back by ${last.by}` : ""}`;
+  } else if (t.status === "done") {
+    state = t.revisions
+      ? `done after ${t.revisions} rework${t.revisions === 1 ? "" : "s"}`
+      : "done first time";
+  } else if (t.status === "failed") {
+    state = "failed";
+  }
+  if (state) card.append(el("div", { className: "state" }, state));
+
+  if (last && last.verdict !== "approve" && t.status !== "done") {
+    card.append(
+      el(
+        "div",
+        { className: "review" },
+        `${last.by}: ${short((last.feedback || "").replace(/\s+/g, " "), 180)}`,
+      ),
+    );
+  }
+  if ((t.status === "done" || t.status === "failed") && t.result) {
+    card.append(el("div", { className: "result" }, short(t.result.replace(/\s+/g, " "), 160)));
+  }
+  return card;
+}
+
+function renderBoard() {
+  const ids = boardGoals();
+  if (boardGoal === null || !ids.includes(boardGoal)) boardGoal = ids.at(-1) ?? null;
+
+  const tabs = boardEl.querySelector(".tabs");
+  tabs.textContent = "";
+  for (const id of ids.slice(-6)) {
+    const g = goals.get(id);
+    const b = el(
+      "button",
+      { type: "button", className: `tab ${id === boardGoal ? "on" : ""} ${g?.status ?? ""}` },
+      `${TASK_GLYPH[g?.status] ?? "•"} ${short(g?.text ?? "earlier tasks", 28)}`,
+    );
+    b.onclick = () => {
+      boardGoal = id;
+      renderBoard();
+    };
+    tabs.append(b);
+  }
+
+  const mine = [...tasks.values()].filter((t) => (t.goalId ?? "") === boardGoal);
+  const g = goals.get(boardGoal);
+  const done = mine.filter((t) => t.status === "done").length;
+  boardEl.querySelector(".goal-line").textContent = mine.length
+    ? `${g ? g.text : "Tasks"} — ${done}/${mine.length} done${g ? ` · goal ${g.status}` : ""}`
+    : "No tasks yet — give the office a goal.";
+
+  const cols = boardEl.querySelector(".columns");
+  cols.textContent = "";
+  for (const c of COLUMNS) {
+    const items = mine.filter((t) => c.statuses.includes(t.status));
+    if (c.key === "failed" && !items.length) continue;
+    const col = el(
+      "section",
+      { className: `col ${c.key}` },
+      el("h3", null, c.title, el("span", { className: "n" }, String(items.length))),
+    );
+    if (!items.length) col.append(el("div", { className: "none" }, "—"));
+    for (const t of items) col.append(taskCard(t));
+    cols.append(col);
   }
 }
 
@@ -800,6 +968,8 @@ function handle(event) {
     }
     case "task_update": {
       const prev = tasks.get(event.taskId);
+      const started = prev?.startedAt ?? (event.status !== "queued" ? Date.now() : undefined);
+      const finished = event.status === "done" || event.status === "failed";
       tasks.set(event.taskId, {
         title: event.title,
         assignee: event.assignee,
@@ -808,7 +978,13 @@ function handle(event) {
         priority: event.priority,
         dependsOn: event.dependsOn,
         tier: event.tier,
+        goalId: event.goalId ?? prev?.goalId,
+        reviewedBy: event.reviewedBy,
+        revisions: event.revisions ?? prev?.revisions ?? 0,
+        startedAt: started,
+        endedAt: finished ? (prev?.endedAt ?? Date.now()) : undefined,
       });
+      queueBoard();
       renderTasks();
       const a = agents.get(event.assignee);
       if (a && event.status !== prev?.status) {
@@ -841,6 +1017,10 @@ function handle(event) {
       break;
     }
     case "review": {
+      const list = taskReviews.get(event.task) ?? [];
+      list.push({ by: event.by, verdict: event.verdict, feedback: event.feedback, at: Date.now() });
+      taskReviews.set(event.task, list.slice(-5));
+      queueBoard();
       const a = agents.get(event.by);
       const text =
         event.verdict === "approve"
@@ -980,7 +1160,10 @@ function handle(event) {
       log(event.text, event.level, event.agent, event.level === "info");
       break;
   }
-  if (event.agent || event.assignee || event.by || event.type === "agent_registered") queueTeam();
+  if (event.agent || event.assignee || event.by || event.type === "agent_registered") {
+    queueTeam();
+    queueBoard();
+  }
 }
 
 /* ---------- machine status ---------- */
@@ -1331,7 +1514,7 @@ function wakeRender() {
   requestAnimationFrame(frame);
 }
 
-const renderer = new OfficeRenderer(canvas, wakeRender, selectAgent);
+const renderer = new OfficeRenderer(canvas, wakeRender, selectAgent, () => openBoard());
 requestAnimationFrame(frame);
 
 // fit the office to the space it has (and re-fit on resize / zoom / DPR change)
@@ -1395,6 +1578,7 @@ function connect() {
       goals.clear();
       memories.clear();
       recaps.clear();
+      taskReviews.clear();
       logEl.innerHTML = "";
       replaying = true;
       try {
@@ -1409,6 +1593,7 @@ function connect() {
       renderMemory();
       if (selectedAgent) selectAgent(selectedAgent);
       renderTeam();
+      if (!boardEl.hidden) renderBoard();
       requestAnimationFrame(() => (logEl.scrollTop = logEl.scrollHeight));
     } else {
       handle(msg);

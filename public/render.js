@@ -639,6 +639,14 @@
     done: 2,
   };
 
+  /** World-space box of the whiteboard (frame + its "TASKS" tag) — the click target. */
+  function boardRect() {
+    const x = BOARD.c0 * PX,
+      w = BOARD.cols * PX;
+    const y = ROWS * PX - SCALE * 15;
+    return { x, y, w, h: SCALE * 15 };
+  }
+
   /** the kanban whiteboard on the bottom wall */
   function drawBoard(ctx, tasks, agents, now) {
     const x = BOARD.c0 * PX + SCALE;
@@ -678,7 +686,7 @@
 
   /* ---------- renderer ---------- */
 
-  function OfficeRenderer(canvas, onWake, onSelect) {
+  function OfficeRenderer(canvas, onWake, onSelect, onBoard) {
     // Everything is laid out in world units (WORLD_W × WORLD_H). The backing
     // store is `k` device pixels per world unit, so text stays crisp on HiDPI
     // and the scene can fill whatever space the page gives it (see resize()).
@@ -902,6 +910,18 @@
       canvas.style.cursor = "grabbing";
       wake();
     });
+    const onBoardAt = (wx, wy) => {
+      const b = boardRect();
+      return wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h;
+    };
+    // hover: a hand over clickable things (a character, the whiteboard)
+    canvas.addEventListener("mousemove", (e) => {
+      if (cam.drag) return;
+      const w = toWorld(e.clientX, e.clientY);
+      const overBoard = !!onBoard && !agentAt(w.x, w.y) && onBoardAt(w.x, w.y);
+      canvas.style.cursor = overBoard || agentAt(w.x, w.y) ? "pointer" : "grab";
+      canvas.title = overBoard ? "Open the task board" : "";
+    });
     window.addEventListener("mousemove", (e) => {
       if (!cam.drag) return;
       const r = canvas.getBoundingClientRect();
@@ -923,6 +943,12 @@
       if (!wasDrag) {
         const w = toWorld(e.clientX, e.clientY);
         const id = agentAt(w.x, w.y);
+        // the whiteboard opens the task board (a character standing in front wins)
+        if (!id && onBoard && onBoardAt(w.x, w.y)) {
+          onBoard();
+          wake();
+          return;
+        }
         cam.followId = id && id === cam.followId ? null : id;
         selectedId = cam.followId;
         if (onSelect) onSelect(selectedId);

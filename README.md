@@ -298,6 +298,14 @@ recaps — each with a timestamp; file reads / writes, tool results, token
 counts and engine logs stay behind the **details** toggle. Approvals only
 appear when something is pending; Usage and Memory start folded.
 
+**Task board** — click the whiteboard in the office (or **open ⤢** on the
+Task board block) for a kanban view of a goal — To do / In progress / Done /
+Failed, one tab per goal. Each card shows who has it (in their colour), the
+model tier, how long it has run, and where it stands in words: what it waits
+for, the agent's current action, "in review by qa", "rework 1 — sent back by
+layout" with the reviewer's reason, or the result / error. It updates live;
+click a card for the agent's card.
+
 **Agent card** — click a character to open its card: the model it is running
 on right now (it changes when the manager picks another tier), its state and
 current task, what it has spent since the office opened (tokens and an estimated
