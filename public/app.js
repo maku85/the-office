@@ -16,6 +16,8 @@ const planEl = document.getElementById("plan");
 const planBlock = document.getElementById("plan-block");
 const planApprovalCheckbox = document.getElementById("plan-approval");
 const cardEl = document.getElementById("agent-card");
+const teamEl = document.getElementById("team");
+const logDetailsBox = document.getElementById("log-details");
 const recapEl = document.getElementById("recap");
 
 const TASK_GLYPH = {
@@ -129,6 +131,7 @@ function fmtUsd(n) {
 /** Open (id) or close (null) the card. Called by the renderer on a click. */
 function selectAgent(id) {
   selectedAgent = id && agents.has(id) ? id : null;
+  queueTeam();
   cardEl.hidden = !selectedAgent;
   if (selectedAgent) renderCard(true);
 }
@@ -261,6 +264,182 @@ window.addEventListener("keydown", (e) => {
     selectAgent(null);
   }
 });
+
+/* ---------- team: who is doing what, at a glance ---------- */
+
+/** "claude-code:claude-sonnet-5-5" → "sonnet 5.5"; "ollama:qwen3:8b" → "qwen3:8b". */
+function shortModel(label) {
+  return String(label || "?")
+    .replace(/^(ollama|claude-code|anthropic|openai|cloud):/, "")
+    .replace(/^claude-/, "")
+    .replace(/-(\d+)-(\d+)$/, " $1.$2");
+}
+
+function firstSentence(text) {
+  const flat = String(text).replace(/\s+/g, " ").trim();
+  const cut = flat.search(/[.!?](\s|$)/);
+  return short(cut > 0 ? flat.slice(0, cut + 1) : flat, 110);
+}
+
+const fileName = (p) =>
+  String(p ?? "")
+    .split("/")
+    .filter(Boolean)
+    .pop() || String(p ?? ".");
+
+/** A tool call in plain words: read_file {path: "a/SPEC.md"} → "reading SPEC.md". */
+function describeTool(tool, args = {}) {
+  switch (tool) {
+    case "read_file":
+      return `reading ${fileName(args.path)}`;
+    case "write_file":
+      return `writing ${fileName(args.path)}`;
+    case "edit_file":
+      return `editing ${fileName(args.path)}`;
+    case "append_file":
+      return `adding to ${fileName(args.path)}`;
+    case "list_files":
+      return `looking through ${args.dir || "the workspace"}`;
+    case "run_shell":
+      return `running \`${short(args.cmd, 40)}\``;
+    case "run_tests":
+      return "running the tests";
+    case "assign_task":
+      return `assigning “${short(args.title, 40)}” to ${args.to}`;
+    case "hire_team":
+      return `hiring a ${args.template} team`;
+    case "hire_agent":
+      return `hiring ${args.id} as ${args.role}`;
+    case "dismiss_agent":
+      return `sending ${args.id} home`;
+    case "create_project":
+      return `setting up project ${args.name}`;
+    case "submit_review":
+      return args.verdict === "approve" ? "approving the work" : "sending the work back";
+    case "ask_manager":
+      return "asking the manager";
+    case "use_skill":
+      return `reading the “${args.name}” playbook`;
+    case "recall":
+      return "checking the office memory";
+    case "remember":
+      return "noting something down";
+    case "report_progress":
+      return args.note ? short(args.note, 80) : "reporting progress";
+    default:
+      return String(tool).replace(/_/g, " ");
+  }
+}
+
+/** What a run is about, from its short label (the prompt's first line). */
+function describeRun(label, id) {
+  const l = String(label || "");
+  const rules = [
+    [/^Task from your manager:\s*(.+)/, (m) => `working on “${short(m[1], 60)}”`],
+    [/^You are now the SENIOR (\w+)/, (m) => `senior ${m[1].toLowerCase()} review`],
+    [/^You are reviewing (\S+?)'s work/, (m) => `reviewing ${m[1]}'s work`],
+    [/^A new goal has come in/, () => "planning the goal"],
+    [/^You hired .* but assigned them nothing/, () => "assigning work"],
+    [/can review work, but no task is marked/, () => "deciding on reviews"],
+    [/^Checkpoint:/, () => "checking a finished task"],
+    [/^Final acceptance check/, () => "final acceptance check"],
+    [/^You rejected the result/, () => "planning fixes"],
+    [/^The goal was:/, () => "writing the status report"],
+    [/is working on this goal and has a question/, () => "answering a question"],
+    [/'s task ".*" is now/, () => "checking in"],
+  ];
+  for (const [re, fmt] of rules) {
+    const m = re.exec(l);
+    if (m) return fmt(m);
+  }
+  return l ? short(l, 70) : id === "carol" ? "managing" : "working";
+}
+
+const STATE_GLYPH = { thinking: "…", working: "▸", blocked: "!", done: "✓", idle: "" };
+let teamQueued = false;
+function queueTeam() {
+  if (teamQueued) return;
+  teamQueued = true;
+  requestAnimationFrame(() => {
+    teamQueued = false;
+    renderTeam();
+  });
+}
+// elapsed timers tick while anyone works
+setInterval(() => {
+  for (const a of agents.values()) if (a.since) return queueTeam();
+}, 1000);
+
+function fmtElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function renderTeam() {
+  const list = [...agents.entries()].filter(([, a]) => !a.leaving);
+  const busy = (a) => a.state && a.state !== "idle" && a.state !== "done";
+  setCount(
+    "team-count",
+    list.length ? `${list.filter(([, a]) => busy(a)).length}/${list.length}` : 0,
+  );
+  // manager first, then whoever is working (longest first), then idle
+  list.sort(([ia, a], [ib, b]) => {
+    if ((a.role === "manager") !== (b.role === "manager")) return a.role === "manager" ? -1 : 1;
+    if (busy(a) !== busy(b)) return busy(a) ? -1 : 1;
+    return (a.since || 0) - (b.since || 0) || ia.localeCompare(ib);
+  });
+  teamEl.textContent = "";
+  if (!list.length) {
+    teamEl.append(el("li", { className: "empty" }, "nobody yet"));
+    return;
+  }
+  for (const [id, a] of list) {
+    const on = busy(a);
+    const li = el("li", {
+      className: `${a.state || "idle"}${on ? "" : " idle"}${id === selectedAgent ? " selected" : ""}`,
+    });
+    li.title = "click for details";
+    li.onclick = () => {
+      renderer.select(id);
+      selectAgent(id);
+    };
+    const dot = el("span", { className: "dot" }, STATE_GLYPH[a.state] ?? "");
+    const colour = a.sheetPal?.shirt;
+    if (colour) dot.style.borderColor = colour;
+    const name = el("span", { className: "name" }, id);
+    if (colour) name.style.color = colour;
+    const head = el(
+      "div",
+      { className: "head" },
+      dot,
+      name,
+      el("span", { className: "role" }, `${a.role || ""} · ${shortModel(a.modelLabel || a.model)}`),
+      on && a.since ? el("span", { className: "time" }, fmtElapsed(Date.now() - a.since)) : "",
+      !on ? el("span", { className: "time" }, a.state === "done" ? "done" : "idle") : "",
+    );
+    li.append(head);
+    if (on) {
+      const what =
+        a.state === "blocked" ? "waiting for your approval" : describeRun(a.runLabel, id);
+      li.append(el("div", { className: "what" }, what));
+      if (a.action) {
+        const icon = { tool: "→", think: "💭", say: "💬" }[a.action.kind] || "→";
+        li.append(el("div", { className: `action ${a.action.kind}` }, `${icon} ${a.action.text}`));
+      }
+    }
+    if (a.totals) {
+      const cost = a.totals.costUsd != null ? ` · ${fmtUsd(a.totals.costUsd)}` : "";
+      li.append(
+        el(
+          "div",
+          { className: "tok" },
+          `${fmtTok(a.totals.inputTokens + a.totals.outputTokens)} tok${cost}`,
+        ),
+      );
+    }
+    teamEl.append(li);
+  }
+}
 
 /* ---------- end-of-goal recap ---------- */
 
@@ -460,7 +639,7 @@ function handle(event) {
         meetingWith: null,
       });
       log(
-        `${event.agent} joined as ${event.role}${event.model ? ` · ${event.model}` : ""}`,
+        `joined as ${event.role}${event.model ? ` · ${shortModel(event.model)}` : ""}`,
         "info",
         event.agent,
       );
@@ -469,8 +648,20 @@ function handle(event) {
     case "agent_state": {
       const a = agents.get(event.agent);
       if (!a) break;
+      const wasIdle = !a.state || a.state === "idle" || a.state === "done";
+      const nowIdle = event.state === "idle" || event.state === "done";
+      if (wasIdle && !nowIdle) {
+        a.since = Date.now();
+        a.action = null;
+      } else if (nowIdle) {
+        a.since = null;
+        a.action = null;
+      }
       a.state = event.state;
       if (event.task !== undefined) a.task = event.task;
+      // "thinking" carries the run's label (the prompt's first line); "working"
+      // carries the tool name — keep the run label for the Team block
+      if (event.state === "thinking" && event.task) a.runLabel = event.task;
       if (event.progress !== undefined) a.progress = event.progress;
       break;
     }
@@ -483,9 +674,12 @@ function handle(event) {
         a.bubbleUntil = performance.now() + 4000;
       }
       log(
-        `${event.agent} → ${event.model} (${event.reason})`,
+        event.reason === "tier"
+          ? `now on ${shortModel(event.model)}`
+          : `switched to ${event.model} (${event.reason})`,
         event.reason === "tier" ? "info" : "warn",
         event.agent,
+        event.reason === "tier",
       );
       if (event.reason !== "tier") sfx.nudge();
       break;
@@ -497,7 +691,7 @@ function handle(event) {
         a.badge = null;
       } // render.js walks them out
       else agents.delete(event.agent);
-      log(`${event.agent} left the office`, "info");
+      log("left the office", "info", event.agent);
       break;
     }
     case "question": {
@@ -508,7 +702,7 @@ function handle(event) {
         a.badge = { glyph: "?", color: "#93c5fd" }; // stays until answered
       }
       sfx.nudge();
-      log(`asks manager: ${short(event.text, 100)}`, "info", event.from);
+      log(`asks the manager: ${short(event.text, 140)}`, "info", event.from);
       break;
     }
     case "answer": {
@@ -519,7 +713,7 @@ function handle(event) {
       }
       const asker = agents.get(event.to);
       if (asker) asker.badge = null;
-      log(`→ ${event.to}: ${short(event.text, 100)}`, "info", "carol");
+      log(`answers ${event.to}: ${short(event.text, 140)}`, "info", "carol");
       break;
     }
     case "agent_message": {
@@ -529,7 +723,7 @@ function handle(event) {
         a.bubbleUntil = now + 7000;
       }
       const to = event.target && event.target !== "all" ? ` → ${event.target}` : "";
-      log(`${event.text}`, "info", `${event.agent}${to}`);
+      log(`${event.text}`, "info", `${event.agent}${to}`, true);
       break;
     }
     case "meeting": {
@@ -542,7 +736,7 @@ function handle(event) {
           a.meetingWith = anchorId; // huddle around the first participant
         }
       });
-      log(`meeting: ${event.participants.join(" + ")} — ${event.topic}`, "info");
+      log(`meeting: ${event.participants.join(" + ")} — ${event.topic}`, "info", undefined, true);
       break;
     }
     case "goal_recap": {
@@ -582,8 +776,12 @@ function handle(event) {
         if (event.thinking) {
           a.sawReasoning = true;
           pushFeed(a, "think", event.thinking);
+          a.action = { kind: "think", text: firstSentence(event.thinking) };
         }
-        if (event.text) pushFeed(a, "say", event.text);
+        if (event.text) {
+          pushFeed(a, "say", event.text);
+          a.action = { kind: "say", text: firstSentence(event.text) };
+        }
       }
       break;
     }
@@ -596,6 +794,7 @@ function handle(event) {
           `${(event.ms / 1000).toFixed(1)}s · ${event.turns} turn${event.turns === 1 ? "" : "s"}`,
         "info",
         event.agent,
+        true,
       );
       break;
     }
@@ -622,25 +821,40 @@ function handle(event) {
           sfx.fail();
         }
       }
-      log(
-        `task ${event.status}: ${event.title} (${event.assignee})`,
-        event.status === "failed" ? "warn" : "info",
-      );
+      if (event.status !== prev?.status) {
+        const title = `“${short(event.title, 60)}”`;
+        const line = {
+          queued: `queued ${title}`,
+          active: `started ${title}`,
+          reviewing: `${title} is under review`,
+          revision: `reworking ${title}`,
+          done: `finished ${title}`,
+          failed: `failed ${title}${event.result ? ` — ${short(event.result.replace(/\s+/g, " "), 120)}` : ""}`,
+        }[event.status];
+        log(
+          line ?? `${title}: ${event.status}`,
+          event.status === "failed" ? "warn" : "info",
+          event.assignee,
+          event.status === "queued" || event.status === "reviewing",
+        );
+      }
       break;
     }
     case "review": {
       const a = agents.get(event.by);
       const text =
         event.verdict === "approve"
-          ? `approved "${short(event.task, 40)}"`
-          : `changes needed: ${short(event.feedback || event.task, 90)}`;
+          ? `approved “${short(event.task, 50)}”`
+          : `sent back “${short(event.task, 40)}”: ${short((event.feedback || "").replace(/\s+/g, " "), 140)}`;
       if (a) {
         a.bubble = text;
         a.bubbleUntil = now + 7000;
       }
       if (event.verdict !== "approve") sfx.nudge();
       log(text, event.verdict === "approve" ? "info" : "warn", event.by);
-      if (event.suggestions) log(`suggestions: ${short(event.suggestions, 120)}`, "info", event.by);
+      if (event.suggestions) {
+        log(`suggestions: ${short(event.suggestions, 120)}`, "info", event.by, true);
+      }
       break;
     }
     case "skill_use": {
@@ -655,6 +869,7 @@ function handle(event) {
           : `looked for skill “${event.skill}” — not found`,
         event.found ? "info" : "warn",
         event.agent,
+        true,
       );
       break;
     }
@@ -668,7 +883,7 @@ function handle(event) {
           done: "moved to done:",
           check: "checked the board on:",
         }[event.phase] || "board:";
-      log(`${verb} “${short(event.task, 48)}”`, "info", event.by);
+      log(`${verb} “${short(event.task, 48)}”`, "info", event.by, true);
       break;
     }
     case "memory_note":
@@ -681,8 +896,9 @@ function handle(event) {
         a.currentTool = event.tool;
         a.toolUntil = now + 6000;
         pushFeed(a, "tool", `${event.tool}(${short(JSON.stringify(event.args), 160)})`);
+        a.action = { kind: "tool", text: describeTool(event.tool, event.args) };
       }
-      log(`→ ${event.tool}(${short(JSON.stringify(event.args))})`, "info", event.agent);
+      log(`→ ${event.tool}(${short(JSON.stringify(event.args))})`, "info", event.agent, true);
       break;
     }
     case "tool_result": {
@@ -695,6 +911,7 @@ function handle(event) {
         `${event.ok ? "✓" : "✗"} ${event.tool}: ${short(event.summary)}`,
         event.ok ? "info" : "warn",
         event.agent,
+        true,
       );
       break;
     }
@@ -760,9 +977,10 @@ function handle(event) {
       break;
     }
     case "log":
-      log(event.text, event.level, event.agent);
+      log(event.text, event.level, event.agent, event.level === "info");
       break;
   }
+  if (event.agent || event.assignee || event.by || event.type === "agent_registered") queueTeam();
 }
 
 /* ---------- machine status ---------- */
@@ -886,9 +1104,15 @@ function renderUsage() {
   usageEl.appendChild(total);
 }
 
-function log(text, level = "info", who) {
+/** Append to the timeline. `detail` entries (file reads/writes, tool results,
+ *  token counts, engine chatter) only show with the "details" toggle. */
+function log(text, level = "info", who, detail = false) {
   const li = document.createElement("li");
-  li.className = level;
+  li.className = detail ? `${level} detail` : level;
+  const time = document.createElement("span");
+  time.className = "time";
+  time.textContent = new Date().toTimeString().slice(0, 5) + " ";
+  li.appendChild(time);
   if (who) {
     const span = document.createElement("span");
     span.className = "who";
@@ -897,7 +1121,7 @@ function log(text, level = "info", who) {
   }
   li.appendChild(document.createTextNode(text));
   logEl.appendChild(li);
-  while (logEl.childElementCount > 160) logEl.removeChild(logEl.firstChild);
+  while (logEl.childElementCount > 400) logEl.removeChild(logEl.firstChild);
   logEl.scrollTop = logEl.scrollHeight;
 }
 
@@ -912,6 +1136,7 @@ function setCount(id, n, attention) {
 
 function renderApprovals() {
   setCount("approvals-count", approvals.size, approvals.size > 0);
+  approvalsEl.closest(".block").hidden = approvals.size === 0;
   approvalsEl.innerHTML = "";
   if (approvals.size === 0) {
     approvalsEl.innerHTML = '<li class="empty">none pending</li>';
@@ -1123,14 +1348,20 @@ fitOffice();
 
 /* ---------- collapsible panel blocks (remembered per browser) ---------- */
 
+/** Secondary blocks start folded until the viewer opens them once. */
+const COLLAPSED_BY_DEFAULT = new Set(["usage", "memory"]);
 for (const block of document.querySelectorAll(".block[data-block]")) {
   const key = `office.collapsed.${block.dataset.block}`;
   try {
-    if (localStorage.getItem(key) === "1") block.classList.add("collapsed");
+    const stored = localStorage.getItem(key);
+    if (stored === "1" || (stored === null && COLLAPSED_BY_DEFAULT.has(block.dataset.block))) {
+      block.classList.add("collapsed");
+    }
   } catch {
     /* private mode */
   }
-  block.querySelector("h2").addEventListener("click", () => {
+  block.querySelector("h2").addEventListener("click", (e) => {
+    if (e.target.closest(".toggle")) return; // the details checkbox lives in a heading
     const collapsed = block.classList.toggle("collapsed");
     try {
       localStorage.setItem(key, collapsed ? "1" : "0");
@@ -1177,6 +1408,8 @@ function connect() {
       renderTasks();
       renderMemory();
       if (selectedAgent) selectAgent(selectedAgent);
+      renderTeam();
+      requestAnimationFrame(() => (logEl.scrollTop = logEl.scrollHeight));
     } else {
       handle(msg);
     }
@@ -1195,6 +1428,23 @@ commandForm.addEventListener("submit", (e) => {
   if (!text) return;
   send({ type: "command", text, planApproval: planApprovalCheckbox.checked || undefined });
   commandInput.value = "";
+});
+
+// timeline detail toggle (remembered per browser)
+try {
+  logDetailsBox.checked = localStorage.getItem("office.logDetails") === "1";
+} catch {
+  /* private mode */
+}
+logEl.classList.toggle("show-details", logDetailsBox.checked);
+logDetailsBox.addEventListener("change", () => {
+  logEl.classList.toggle("show-details", logDetailsBox.checked);
+  logEl.scrollTop = logEl.scrollHeight;
+  try {
+    localStorage.setItem("office.logDetails", logDetailsBox.checked ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
 });
 
 const soundBtn = document.getElementById("sound-toggle");

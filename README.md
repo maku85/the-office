@@ -286,6 +286,18 @@ file tools + `submit_review` and:
   fails and its branch is kept unmerged.
 - `all`: both. A manager that errors or never submits counts as approve.
 
+**Team & timeline** — the side panel opens with a **Team** block: one row
+per agent, in the colour of its character — state, role, model, what the run
+is about ("working on “Build index.html”", "reviewing designer's work", "final
+acceptance check"), the current action in plain words ("→ writing
+index.html", "💭 the DESIGN asks for…"), elapsed time and tokens. Click a row
+for the full agent card. Below, the **Timeline** keeps only what matters —
+goals, tasks started / finished / failed (with the reason), reviews and why
+work was sent back, questions to the manager, hires, approvals, warnings,
+recaps — each with a timestamp; file reads / writes, tool results, token
+counts and engine logs stay behind the **details** toggle. Approvals only
+appear when something is pending; Usage and Memory start folded.
+
 **Agent card** — click a character to open its card: the model it is running
 on right now (it changes when the manager picks another tier), its state and
 current task, what it has spent since the office opened (tokens and an estimated

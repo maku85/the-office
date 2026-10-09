@@ -513,3 +513,57 @@ main {
 #recap td.done { color: var(--accent); }
 #recap td.failed { color: var(--error); }
 #recap .file { margin-top: 12px; color: #5a6472; overflow-wrap: anywhere; }
+
+/* ---------- team: who is doing what ---------- */
+#team { list-style: none; font-size: 11px; display: flex; flex-direction: column; gap: 4px; }
+#team li.empty { color: var(--dim); }
+#team li:not(.empty) {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.015);
+}
+#team li:not(.empty):hover { border-color: #3a4152; }
+#team li.selected { border-color: var(--accent); }
+#team li.idle { padding: 4px 8px; opacity: 0.6; }
+#team .head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+#team .dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--dim);
+  font-size: 9px;
+  line-height: 10px;
+  text-align: center;
+  align-self: center;
+  color: var(--ink);
+}
+#team li.thinking .dot { background: rgba(147, 197, 253, 0.25); }
+#team li.working .dot { background: rgba(110, 231, 183, 0.25); }
+#team li.blocked .dot { background: rgba(251, 191, 36, 0.45); border-color: var(--warn) !important; }
+#team .name { color: var(--ink); font-weight: 600; flex: none; }
+#team .role { color: var(--dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#team .time { color: var(--dim); flex: none; font-variant-numeric: tabular-nums; }
+#team .what { color: var(--ink); margin: 3px 0 0 20px; }
+#team .action { color: var(--dim); margin: 2px 0 0 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#team .action.tool { color: var(--accent); }
+#team .action.think { color: #93c5fd; font-style: italic; }
+#team .tok { color: #5a6472; margin: 2px 0 0 20px; font-size: 10px; }
+
+/* ---------- timeline ---------- */
+#log li .time { color: #5a6472; }
+#log:not(.show-details) li.detail { display: none; }
+#log li.detail { opacity: 0.7; }
+#panel h2 .toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--dim);
+  cursor: pointer;
+}

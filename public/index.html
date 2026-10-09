@@ -32,7 +32,12 @@
         <h1>The Office <button id="sound-toggle" type="button" title="notification sounds: off">🔇</button></h1>
 
         <div id="panel-scroll">
-          <div class="block" data-block="approvals">
+          <div class="block" data-block="team">
+            <h2>Team <span class="count" id="team-count"></span></h2>
+            <ul id="team"><li class="empty">only the manager so far</li></ul>
+          </div>
+
+          <div class="block" data-block="approvals" hidden>
             <h2>Approvals <span class="count" id="approvals-count"></span></h2>
             <ul id="approvals"><li class="empty">none pending</li></ul>
           </div>
@@ -63,7 +68,11 @@
           </div>
 
           <div class="block grow" data-block="activity">
-            <h2>Activity</h2>
+            <h2>Timeline
+              <label class="toggle" title="also show file reads/writes, tool results and engine logs">
+                <input type="checkbox" id="log-details" /> details
+              </label>
+            </h2>
             <ul id="log"></ul>
           </div>
         </div>
