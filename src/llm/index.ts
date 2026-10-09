@@ -114,6 +114,7 @@ function resolveOne(spec: string): Provider {
         effort: s.effort,
         maxTokens: config.maxOutputTokens,
         fallbacks: config.anthropicFallbacks,
+        thinkingDisplay: config.thinkingDisplay,
       }),
     );
   }

@@ -31,9 +31,10 @@ const MANAGER_REVIEW = new Set(["off", "tasks", "final", "all"]);
 const managerReviewEnv = (process.env.OFFICE_MANAGER_REVIEW ?? "").trim().toLowerCase();
 
 /** Optional $/1M-token prices, from OFFICE_PRICING (a JSON file path):
- *  { "gemini-2.5-flash": { "in": 0.30, "out": 2.50 }, … }. Keys match the model
- *  id or the provider-prefixed label. Absent / unmatched models cost 0. */
-let pricing: Record<string, { in: number; out: number }> = {};
+ *  { "gemini-2.5-flash": { "in": 0.30, "out": 2.50, "cached": 0.03 }, … }. Keys
+ *  match the model id or the provider-prefixed label; they override the
+ *  built-in list in llm/pricing.ts. Unmatched models have no cost. */
+let pricing: Record<string, { in: number; out: number; cached?: number }> = {};
 if (process.env.OFFICE_PRICING) {
   try {
     pricing = JSON.parse(readFileSync(process.env.OFFICE_PRICING, "utf8"));
@@ -113,6 +114,12 @@ export const config = {
   /** Opt Opus / Sonnet / Fable requests into Anthropic's server-side refusal
    *  fallback (`fallbacks: "default"`). OFFICE_ANTHROPIC_FALLBACKS=0 to disable. */
   anthropicFallbacks: process.env.OFFICE_ANTHROPIC_FALLBACKS !== "0",
+  /** Anthropic reasoning visibility: "summarized" (default — readable summary,
+   *  shown in the agent card) or "omitted". Billed the same either way. */
+  thinkingDisplay:
+    process.env.OFFICE_THINKING_DISPLAY === "omitted"
+      ? ("omitted" as const)
+      : ("summarized" as const),
   /** max_tokens per cloud reply (Anthropic requires one). */
   maxOutputTokens: Math.max(256, Number(process.env.OFFICE_MAX_OUTPUT_TOKENS ?? 16_000)),
   /** How many memories to pull into context per recall. */

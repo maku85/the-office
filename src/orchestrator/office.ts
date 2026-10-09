@@ -29,6 +29,7 @@ import {
   fixPlanPrompt,
 } from "../agents/prompts.ts";
 import { config } from "../config.ts";
+import { costOf } from "../llm/pricing.ts";
 
 export type TaskPriority = "low" | "normal" | "high";
 
@@ -144,7 +145,8 @@ export class Office {
   private askChain: Promise<unknown> = Promise.resolve();
   private lastStats: SystemStatsEvent | null = null;
   /** per-model token tally for the goal currently running (null between goals) */
-  private goalUsage: Map<string, { inTok: number; outTok: number }> | null = null;
+  private goalUsage: Map<string, { inTok: number; outTok: number; cachedTok: number }> | null =
+    null;
   /** goals finished so far — drives the periodic reflection pass */
   private goalsCompleted = 0;
   /** one-shot LLM call for reflection (set via {@link enableReflection}) */
@@ -174,9 +176,10 @@ export class Office {
       if (e.type === "system") {
         this.lastStats = e;
       } else if (e.type === "usage" && this.goalUsage) {
-        const m = this.goalUsage.get(e.model) ?? { inTok: 0, outTok: 0 };
+        const m = this.goalUsage.get(e.model) ?? { inTok: 0, outTok: 0, cachedTok: 0 };
         m.inTok += e.inputTokens;
         m.outTok += e.outputTokens;
+        m.cachedTok += e.cachedInputTokens ?? 0;
         this.goalUsage.set(e.model, m);
       }
     });
@@ -187,16 +190,20 @@ export class Office {
     let inputTokens = 0;
     let outputTokens = 0;
     let costUsd = 0;
+    let priced = Object.keys(config.pricing).length > 0;
     const byModel: Record<string, { inputTokens: number; outputTokens: number }> = {};
     for (const [model, u] of this.goalUsage ?? []) {
       inputTokens += u.inTok;
       outputTokens += u.outTok;
       byModel[model] = { inputTokens: u.inTok, outputTokens: u.outTok };
-      const p = config.pricing[model] ?? config.pricing[model.replace(/^[a-z]+:/, "")];
-      if (p) costUsd += (u.inTok / 1e6) * p.in + (u.outTok / 1e6) * p.out;
+      const cost = costOf(model, u.inTok, u.outTok, u.cachedTok);
+      if (cost !== undefined) {
+        costUsd += cost;
+        priced = true;
+      }
     }
     const usage: NonNullable<GoalUpdateEvent["usage"]> = { inputTokens, outputTokens, ms };
-    if (Object.keys(config.pricing).length) usage.costUsd = Math.round(costUsd * 1e6) / 1e6;
+    if (priced) usage.costUsd = Math.round(costUsd * 1e6) / 1e6;
     if (Object.keys(byModel).length > 1) usage.byModel = byModel; // only interesting on a failover
     return usage;
   }

@@ -165,10 +165,35 @@ export interface UsageEvent {
   model: string;
   inputTokens: number;
   outputTokens: number;
+  /** the part of `inputTokens` read from the prompt cache */
+  cachedInputTokens?: number;
+  /** estimated $ for the task, when the model has a known price */
+  costUsd?: number;
   /** wall-clock for the task */
   ms: number;
   /** model turns taken */
   turns: number;
+}
+
+/** One model turn of an agent — what the agent card shows live. */
+export interface AgentTurnEvent {
+  type: "agent_turn";
+  agent: AgentId;
+  /** provider label, e.g. `anthropic:claude-sonnet-5-5` */
+  model: string;
+  /** 1-based turn within the current task */
+  turn: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+  /** estimated $ of this turn; absent when the model has no known price */
+  costUsd?: number;
+  /** reasoning trace / summary, when the model exposes one (capped) */
+  thinking?: string;
+  /** the visible text the model wrote this turn (capped) */
+  text?: string;
+  /** running totals for this agent since the office started */
+  total: { inputTokens: number; outputTokens: number; costUsd?: number; turns: number };
 }
 
 export interface AgentDismissedEvent {
@@ -257,6 +282,7 @@ export type OfficeEvent =
   | BoardEvent
   | GoalUpdateEvent
   | UsageEvent
+  | AgentTurnEvent
   | AgentDismissedEvent
   | SystemStatsEvent
   | CooldownEvent

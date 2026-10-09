@@ -349,3 +349,84 @@ main {
   #sysbar .row { width: 130px; }
   #sysbar .meta, #sysbar .models { display: none; }
 }
+
+/* ---------- agent card (click a character) ---------- */
+#agent-card {
+  position: absolute;
+  top: 52px;
+  right: 12px;
+  z-index: 5;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100% - 64px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(28, 31, 39, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+}
+#agent-card[hidden] { display: none; }
+#agent-card header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+#agent-card .name { color: var(--ink); font-size: 13px; font-weight: 600; }
+#agent-card .role { color: var(--dim); }
+#agent-card .close {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  color: var(--dim);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+#agent-card .close:hover { color: var(--ink); }
+#agent-card .facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+  padding: 8px 12px;
+}
+#agent-card dt { color: var(--dim); text-transform: uppercase; letter-spacing: 1px; font-size: 9px; padding-top: 1px; }
+#agent-card dd { color: var(--ink); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#agent-card dd .sub { color: var(--dim); }
+#agent-card dd .cost { color: var(--accent); }
+#agent-card h3 {
+  padding: 6px 12px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 9px;
+  font-weight: normal;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+#agent-card .note { padding: 0 12px 4px; color: #5a6472; }
+#agent-card .feed {
+  list-style: none;
+  overflow-y: auto;
+  min-height: 60px;
+  padding: 0 12px 10px;
+}
+#agent-card .feed li {
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(44, 49, 60, 0.7);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#agent-card .feed li::before { margin-right: 6px; }
+#agent-card .feed .think { color: #93c5fd; font-style: italic; }
+#agent-card .feed .think::before { content: "💭"; font-style: normal; }
+#agent-card .feed .say::before { content: "💬"; }
+#agent-card .feed .tool { color: var(--accent); }
+#agent-card .feed .tool::before { content: "→"; }
+#agent-card .feed .ok { color: var(--dim); }
+#agent-card .feed .ok::before { content: "✓"; }
+#agent-card .feed .err { color: var(--error); }
+#agent-card .feed .err::before { content: "✗"; }
+#agent-card .feed .empty { color: #5a6472; border: 0; }

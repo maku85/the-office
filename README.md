@@ -269,6 +269,21 @@ file tools + `submit_review` and:
   fails and its branch is kept unmerged.
 - `all`: both. A manager that errors or never submits counts as approve.
 
+**Agent card** — click a character to open its card: the model it is running
+on right now (it changes when the manager picks another tier), its state and
+current task, what it has spent since the office opened (tokens and an estimated
+$, cache reads at the cached rate), the last task's cost and time, and a live
+feed of its reasoning, messages and tool calls. Click again or press Esc to
+close. Every model turn emits an `agent_turn` event that carries this data.
+Reasoning shows when the model exposes it: Claude sends a readable summary
+(`OFFICE_THINKING_DISPLAY=omitted` to turn it off; billed the same either way),
+Ollama sends it with `OFFICE_THINK=1`, and OpenAI-compatible servers send it
+when they return `reasoning_content`. OpenAI's own Chat Completions doesn't
+return reasoning, so the card shows those models' messages and actions only.
+Prices for the profile models are built in (`llm/pricing.ts`); `OFFICE_PRICING`
+overrides them or adds others (`{"model": {"in": 3, "out": 15, "cached": 0.3}}`,
+$ per 1M tokens).
+
 Memory embeddings stay on local Ollama (`nomic-embed-text`) in every profile;
 without Ollama, recall degrades to "most recent".
 
@@ -401,6 +416,7 @@ built-in demo goal on boot).
 | `OFFICE_ANTHROPIC_FALLBACKS` | `1` | `0` to skip Anthropic's server-side refusal fallback on Opus / Sonnet |
 | `OFFICE_OPENAI_API_KEY` / `_BASE_URL` | `$OPENAI_API_KEY` / `https://api.openai.com/v1` | for `openai:` models |
 | `OFFICE_MAX_OUTPUT_TOKENS` | `16000` | max tokens per cloud reply |
+| `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
 | `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |

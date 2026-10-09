@@ -669,7 +669,7 @@
 
   /* ---------- renderer ---------- */
 
-  function OfficeRenderer(canvas, onWake) {
+  function OfficeRenderer(canvas, onWake, onSelect) {
     // Everything is laid out in world units (WORLD_W × WORLD_H). The backing
     // store is `k` device pixels per world unit, so text stays crisp on HiDPI
     // and the scene can fill whatever space the page gives it (see resize()).
@@ -839,6 +839,8 @@
     const MIN_ZOOM = 1,
       MAX_ZOOM = 3.5;
     const cam = { zoom: 1, x: 0, y: 0, followId: null, drag: null };
+    /** the agent whose card is open (outlives camera pans, unlike followId) */
+    let selectedId = null;
     let lastAgents = null;
 
     function clampCam() {
@@ -913,6 +915,8 @@
         const w = toWorld(e.clientX, e.clientY);
         const id = agentAt(w.x, w.y);
         cam.followId = id && id === cam.followId ? null : id;
+        selectedId = cam.followId;
+        if (onSelect) onSelect(selectedId);
       }
       wake();
     });
@@ -1418,7 +1422,7 @@
         items.push({
           y: a.py,
           fn: () => {
-            if (id === cam.followId) {
+            if (id === cam.followId || id === selectedId) {
               ctx.save();
               ctx.strokeStyle = "rgba(255,255,255,0.55)";
               ctx.setLineDash([3, 3]);
@@ -1488,6 +1492,11 @@
       /** camera control for the host (e.g. click an agent in a panel) */
       follow: (id) => {
         cam.followId = id || null;
+        wake();
+      },
+      /** highlight an agent (and follow it) without notifying onSelect */
+      select: (id) => {
+        selectedId = cam.followId = id || null;
         wake();
       },
     };

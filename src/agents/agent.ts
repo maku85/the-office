@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { config, type ModelTier } from "../config.ts";
 import type { ChatMessage, Provider } from "../llm/provider.ts";
 import { toToolSpecs, type Tool, type ToolContext } from "../tools/index.ts";
+import { costOf } from "../llm/pricing.ts";
 import type { Bus } from "../orchestrator/bus.ts";
 import type { PermissionBroker } from "../orchestrator/permissions.ts";
 import type { OfficeEvent } from "../shared/events.ts";
@@ -54,6 +55,8 @@ export class Agent implements AgentLike {
   private readonly opts: AgentOptions;
   /** model the UI currently shows for this agent */
   private shownModel: string;
+  /** running totals since the office started (the agent card's cost line) */
+  private readonly total = { inputTokens: 0, outputTokens: 0, costUsd: 0, priced: false, turns: 0 };
 
   constructor(opts: AgentOptions) {
     this.opts = opts;
@@ -99,6 +102,48 @@ export class Agent implements AgentLike {
     this.opts.bus.emit(event);
   }
 
+  /** Tally one model reply and emit `agent_turn` (tokens, cost, reasoning). */
+  private recordTurn(
+    provider: Provider,
+    turn: number,
+    reply: ChatMessage,
+    add: (u: NonNullable<ChatMessage["usage"]>, cost: number | undefined) => void,
+  ): void {
+    const u = reply.usage ?? { inputTokens: 0, outputTokens: 0 };
+    const cost = costOf(provider.label, u.inputTokens, u.outputTokens, u.cachedInputTokens);
+    add(u, cost);
+    const t = this.total;
+    t.inputTokens += u.inputTokens;
+    t.outputTokens += u.outputTokens;
+    t.turns++;
+    if (cost !== undefined) {
+      t.costUsd += cost;
+      t.priced = true;
+    }
+    const cap = (s: string | undefined, n: number) => {
+      const v = s?.trim();
+      return v ? (v.length > n ? `${v.slice(0, n)}…` : v) : undefined;
+    };
+    this.emit({
+      type: "agent_turn",
+      agent: this.opts.id,
+      model: provider.label,
+      turn,
+      inputTokens: u.inputTokens,
+      outputTokens: u.outputTokens,
+      cachedInputTokens: u.cachedInputTokens || undefined,
+      costUsd: cost,
+      thinking: cap(reply.thinking, 4000),
+      text: cap(reply.content, 1500),
+      total: {
+        inputTokens: t.inputTokens,
+        outputTokens: t.outputTokens,
+        costUsd: t.priced ? t.costUsd : undefined,
+        turns: t.turns,
+      },
+    });
+  }
+
   /** `workspace` overrides the agent's default root (a goal worktree). */
   async runTask(task: string, workspace?: string, run: RunOptions = {}): Promise<string> {
     const { id, bus, broker, tools } = this.opts;
@@ -127,6 +172,8 @@ export class Agent implements AgentLike {
     const startedAt = Date.now();
     let inTok = 0;
     let outTok = 0;
+    let cachedTok = 0;
+    let taskCost: number | undefined;
     let turnsRun = 0;
     const emitUsage = () =>
       this.emit({
@@ -135,6 +182,8 @@ export class Agent implements AgentLike {
         model: provider.label,
         inputTokens: inTok,
         outputTokens: outTok,
+        cachedInputTokens: cachedTok || undefined,
+        costUsd: taskCost,
         ms: Date.now() - startedAt,
         turns: turnsRun,
       });
@@ -146,11 +195,13 @@ export class Agent implements AgentLike {
       for (let turn = 0; turn < stepLimit; turn++) {
         turnsRun = turn + 1;
         const reply = await provider.chat(messages, toolSpec);
-        if (reply.usage) {
-          inTok += reply.usage.inputTokens;
-          outTok += reply.usage.outputTokens;
-        }
         messages.push(reply);
+        this.recordTurn(provider, turnsRun, reply, (u, cost) => {
+          inTok += u.inputTokens;
+          outTok += u.outputTokens;
+          cachedTok += u.cachedInputTokens ?? 0;
+          if (cost !== undefined) taskCost = (taskCost ?? 0) + cost;
+        });
 
         // a failover chain may have moved on to the next model mid-call
         if (provider.model !== activeModel) {

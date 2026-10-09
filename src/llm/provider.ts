@@ -39,7 +39,13 @@ export interface ChatMessage {
    *  unchanged). Other providers ignore it. */
   raw?: { provider: string; content: unknown };
   /** token counts for this one exchange, when the provider reports them */
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: {
+    /** every input token, cached or not */
+    inputTokens: number;
+    outputTokens: number;
+    /** the part of `inputTokens` served from the provider's prompt cache */
+    cachedInputTokens?: number;
+  };
 }
 
 export interface Provider {

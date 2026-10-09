@@ -4,7 +4,7 @@ import { Agent } from "../src/agents/agent.ts";
 import { PermissionBroker } from "../src/orchestrator/permissions.ts";
 import type { Provider } from "../src/llm/provider.ts";
 import type { ModelTier } from "../src/config.ts";
-import type { AgentModelEvent, UsageEvent } from "../src/shared/events.ts";
+import type { AgentModelEvent, AgentTurnEvent, UsageEvent } from "../src/shared/events.ts";
 import { recordingBus } from "./helpers.ts";
 
 /** A provider that just answers "done" and records that it was used. */
@@ -78,4 +78,51 @@ test("escalate moves a light run up to heavy; a pinned agent never switches", as
   const pinned = makeAgent(false);
   await pinned.agent.runTask("rework", undefined, { tier: "heavy", escalate: true });
   assert.deepEqual(pinned.used, ["small"]);
+});
+
+test("every model turn emits agent_turn with cost, reasoning and running totals", async () => {
+  const { bus, events } = recordingBus();
+  const replies = [
+    {
+      role: "assistant" as const,
+      content: "",
+      thinking: "I should read the spec first.",
+      tool_calls: [{ id: "c1", function: { name: "nope", arguments: {} } }],
+      usage: { inputTokens: 1_000_000, outputTokens: 0, cachedInputTokens: 0 },
+    },
+    {
+      role: "assistant" as const,
+      content: "done",
+      usage: { inputTokens: 0, outputTokens: 100_000 },
+    },
+  ];
+  let i = 0;
+  const agent = new Agent({
+    id: "bob",
+    role: "developer",
+    blurb: "codes",
+    desk: "hire_1",
+    systemPrompt: "dev",
+    tools: [],
+    provider: {
+      label: "anthropic:claude-haiku-5-5",
+      model: "claude-haiku-5-5",
+      chat: async () => replies[i++],
+    },
+    bus,
+    broker: new PermissionBroker(bus, []),
+    workspace: "/tmp",
+  });
+  await agent.runTask("build");
+
+  const turns = (events as AgentTurnEvent[]).filter((e) => e.type === "agent_turn");
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].thinking, "I should read the spec first.");
+  assert.equal(turns[0].costUsd, 0.1, "1M haiku input = $0.10");
+  assert.equal(turns[1].text, "done");
+  const { costUsd, ...total } = turns[1].total;
+  assert.deepEqual(total, { inputTokens: 1_000_000, outputTokens: 100_000, turns: 2 });
+  assert.ok(Math.abs(costUsd! - 0.15) < 1e-9, "running cost: $0.10 in + $0.05 out");
+  const usage = (events as UsageEvent[]).find((e) => e.type === "usage");
+  assert.ok(Math.abs(usage!.costUsd! - 0.15) < 1e-9, "the task's usage event carries its cost");
 });

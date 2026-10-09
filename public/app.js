@@ -15,6 +15,7 @@ const commandInput = document.getElementById("command-input");
 const planEl = document.getElementById("plan");
 const planBlock = document.getElementById("plan-block");
 const planApprovalCheckbox = document.getElementById("plan-approval");
+const cardEl = document.getElementById("agent-card");
 
 const TASK_GLYPH = {
   queued: "▪",
@@ -107,9 +108,156 @@ const sfx = (() => {
   };
 })();
 
+/* ---------- agent card (click a character) ---------- */
+
+let selectedAgent = null;
+let cardQueued = false;
+const FEED_MAX = 80;
+
+function pushFeed(a, kind, text) {
+  (a.feed ||= []).push({ kind, text });
+  if (a.feed.length > FEED_MAX) a.feed.splice(0, a.feed.length - FEED_MAX);
+}
+
+function fmtUsd(n) {
+  return `$${n.toFixed(n < 1 ? 4 : 2)}`;
+}
+
+/** Open (id) or close (null) the card. Called by the renderer on a click. */
+function selectAgent(id) {
+  selectedAgent = id && agents.has(id) ? id : null;
+  cardEl.hidden = !selectedAgent;
+  if (selectedAgent) renderCard(true);
+}
+
+/** Coalesce bursts of events into one card repaint per frame. */
+function queueCard() {
+  if (cardQueued || !selectedAgent) return;
+  cardQueued = true;
+  requestAnimationFrame(() => {
+    cardQueued = false;
+    renderCard(false);
+  });
+}
+
+function renderCard(jumpToEnd) {
+  const id = selectedAgent;
+  const a = id && agents.get(id);
+  if (!a) {
+    cardEl.hidden = true;
+    selectedAgent = null;
+    return;
+  }
+  cardEl.querySelector(".name").textContent = id;
+  const role = a.role && a.role.toLowerCase() !== id ? a.role : "";
+  cardEl.querySelector(".role").textContent = a.leaving ? `${role} · left` : role;
+
+  const facts = cardEl.querySelector(".facts");
+  facts.textContent = "";
+  const fact = (label, ...parts) => {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    for (const [text, cls] of parts) {
+      if (!text) continue;
+      const span = document.createElement("span");
+      span.textContent = text;
+      if (cls) span.className = cls;
+      dd.append(span);
+    }
+    facts.append(dt, dd);
+  };
+
+  const label = a.modelLabel || a.model || "?";
+  const local = /^ollama:/.test(label);
+  fact("model", [label], [local ? " · local" : "", "sub"]);
+
+  const what = a.state === "working" && a.task ? ` · ${a.task}` : "";
+  fact("state", [`${a.state || "idle"}${what}`]);
+
+  const current = [...tasks.values()].find(
+    (t) => t.assignee === id && !["done", "failed"].includes(t.status),
+  );
+  if (current) {
+    fact(
+      "task",
+      [short(current.title, 90)],
+      [` · ${current.status}${current.tier ? ` · ${current.tier} model` : ""}`, "sub"],
+    );
+  }
+
+  const tot = a.totals;
+  if (tot?.costUsd != null) {
+    fact("spent", [fmtUsd(tot.costUsd), "cost"], [" since the office opened", "sub"]);
+  } else {
+    fact("spent", [
+      local
+        ? "free (local model)"
+        : tot
+          ? "no price for this model — add it to OFFICE_PRICING"
+          : "—",
+      "sub",
+    ]);
+  }
+  if (tot) {
+    fact(
+      "tokens",
+      [`${fmtTok(tot.inputTokens)} in / ${fmtTok(tot.outputTokens)} out`],
+      [` · ${tot.turns} turn${tot.turns === 1 ? "" : "s"}`, "sub"],
+    );
+  }
+  const r = a.lastRun;
+  if (r) {
+    const cost = r.costUsd != null ? `${fmtUsd(r.costUsd)} · ` : "";
+    fact(
+      "last task",
+      [`${cost}${(r.ms / 1000).toFixed(1)}s · ${r.turns} turn${r.turns === 1 ? "" : "s"}`],
+      [r.cachedInputTokens ? ` · ${fmtTok(r.cachedInputTokens)} cached` : "", "sub"],
+    );
+  }
+
+  const note = cardEl.querySelector(".note");
+  note.hidden = !(a.turns > 0 && !a.sawReasoning);
+  note.textContent = local
+    ? "this model isn't sending reasoning — start with OFFICE_THINK=1 to see it"
+    : "this model doesn't expose its reasoning — showing its messages and actions";
+
+  const feedEl = cardEl.querySelector(".feed");
+  const stick = jumpToEnd || feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 24;
+  feedEl.textContent = "";
+  const feed = a.feed || [];
+  if (!feed.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "nothing yet — the feed fills while this agent works";
+    feedEl.append(li);
+  }
+  for (const item of feed) {
+    const li = document.createElement("li");
+    li.className = item.kind;
+    li.textContent = item.text;
+    feedEl.append(li);
+  }
+  if (stick) feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+cardEl.querySelector(".close").addEventListener("click", () => {
+  renderer.select(null);
+  selectAgent(null);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && selectedAgent && document.activeElement !== commandInput) {
+    renderer.select(null);
+    selectAgent(null);
+  }
+});
+
 /* ---------- event handling ---------- */
 
 function handle(event) {
+  if (selectedAgent && (event.agent === selectedAgent || event.assignee === selectedAgent)) {
+    queueCard();
+  }
   const now = performance.now();
   switch (event.type) {
     case "agent_registered": {
@@ -230,14 +378,32 @@ function handle(event) {
       );
       break;
     }
-    case "usage":
+    case "agent_turn": {
+      const a = agents.get(event.agent);
+      if (a) {
+        a.modelLabel = event.model;
+        a.totals = event.total;
+        a.turns = (a.turns || 0) + 1;
+        if (event.thinking) {
+          a.sawReasoning = true;
+          pushFeed(a, "think", event.thinking);
+        }
+        if (event.text) pushFeed(a, "say", event.text);
+      }
+      break;
+    }
+    case "usage": {
+      const a = agents.get(event.agent);
+      if (a) a.lastRun = event;
+      const cost = event.costUsd != null ? ` · ${fmtUsd(event.costUsd)}` : "";
       log(
-        `${fmtTok(event.inputTokens)} in / ${fmtTok(event.outputTokens)} out · ` +
+        `${fmtTok(event.inputTokens)} in / ${fmtTok(event.outputTokens)} out${cost} · ` +
           `${(event.ms / 1000).toFixed(1)}s · ${event.turns} turn${event.turns === 1 ? "" : "s"}`,
         "info",
         event.agent,
       );
       break;
+    }
     case "task_update": {
       const prev = tasks.get(event.taskId);
       tasks.set(event.taskId, {
@@ -319,13 +485,17 @@ function handle(event) {
       if (a) {
         a.currentTool = event.tool;
         a.toolUntil = now + 6000;
+        pushFeed(a, "tool", `${event.tool}(${short(JSON.stringify(event.args), 160)})`);
       }
       log(`→ ${event.tool}(${short(JSON.stringify(event.args))})`, "info", event.agent);
       break;
     }
     case "tool_result": {
       const a = agents.get(event.agent);
-      if (a) a.toolUntil = now + 500; // let the pose settle, then revert
+      if (a) {
+        a.toolUntil = now + 500; // let the pose settle, then revert
+        pushFeed(a, event.ok ? "ok" : "err", `${event.tool}: ${short(event.summary, 160)}`);
+      }
       log(
         `${event.ok ? "✓" : "✗"} ${event.tool}: ${short(event.summary)}`,
         event.ok ? "info" : "warn",
@@ -699,7 +869,7 @@ function wakeRender() {
   requestAnimationFrame(frame);
 }
 
-const renderer = new OfficeRenderer(canvas, wakeRender);
+const renderer = new OfficeRenderer(canvas, wakeRender, selectAgent);
 requestAnimationFrame(frame);
 
 // fit the office to the space it has (and re-fit on resize / zoom / DPR change)
@@ -763,6 +933,7 @@ function connect() {
       renderGoals();
       renderTasks();
       renderMemory();
+      if (selectedAgent) selectAgent(selectedAgent);
     } else {
       handle(msg);
     }

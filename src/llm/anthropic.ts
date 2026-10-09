@@ -11,6 +11,8 @@ export interface AnthropicOptions {
   maxTokens: number;
   /** opt into the server-side refusal fallback (Opus / Sonnet / Fable only) */
   fallbacks?: boolean;
+  /** "summarized" asks adaptive-thinking models for a readable reasoning summary */
+  thinkingDisplay?: "summarized" | "omitted";
   /** Injectable for tests. */
   fetchFn?: typeof fetch;
 }
@@ -32,6 +34,9 @@ interface WireMessage {
 }
 
 const FALLBACK_MODELS = /opus|sonnet|fable/i;
+/** models on adaptive thinking (Opus / Sonnet 4.6+, Haiku 5+, Fable, Mythos) —
+ *  the only ones that take `thinking.display` */
+const ADAPTIVE_MODELS = /claude-(?:(?:opus|sonnet)-(?:4-[6-9]|[5-9])|haiku-[5-9]|fable|mythos)/i;
 
 /**
  * Claude via the native Messages API (`POST /v1/messages`) — raw fetch, like
@@ -77,6 +82,9 @@ export class AnthropicProvider implements Provider {
       }));
     }
     if (this.opts.effort) body.output_config = { effort: this.opts.effort };
+    if (this.opts.thinkingDisplay === "summarized" && ADAPTIVE_MODELS.test(this.model)) {
+      body.thinking = { type: "adaptive", display: "summarized" };
+    }
 
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -218,6 +226,7 @@ function fromAnthropic(
         (usage.cache_read_input_tokens ?? 0) +
         (usage.cache_creation_input_tokens ?? 0),
       outputTokens: usage.output_tokens ?? 0,
+      cachedInputTokens: usage.cache_read_input_tokens ?? 0,
     };
   }
   return message;

@@ -27,6 +27,7 @@ const provider = (fetchFn: typeof fetch, over: { model?: string; effort?: string
     effort: over.effort,
     maxTokens: 4000,
     fallbacks: true,
+    thinkingDisplay: "summarized",
     fetchFn,
   });
 
@@ -72,6 +73,7 @@ test("request: system lifted out, tools as input_schema, caching on, no temperat
   assert.deepEqual(t.input_schema, tools[0].function.parameters);
   assert.equal(headers["x-api-key"], "sk-ant-test");
   assert.equal(headers["anthropic-beta"], undefined, "no refusal fallback on Haiku");
+  assert.deepEqual(sent.thinking, { type: "adaptive", display: "summarized" });
   assert.equal("fallbacks" in sent, false);
 });
 
@@ -113,7 +115,7 @@ test("reply: tool_use → tool_calls, usage folds cache tokens, raw blocks kept"
   assert.deepEqual(reply.tool_calls, [
     { id: "toolu_1", function: { name: "write_file", arguments: { path: "a.md" } } },
   ]);
-  assert.deepEqual(reply.usage, { inputTokens: 115, outputTokens: 7 });
+  assert.deepEqual(reply.usage, { inputTokens: 115, outputTokens: 7, cachedInputTokens: 100 });
   assert.deepEqual(reply.raw, { provider: "anthropic", content });
   assert.equal(reply.thinking, undefined, "empty (omitted) thinking is not surfaced");
 });
@@ -175,4 +177,29 @@ test("a refusal throws with its category; an HTTP error carries the status", asy
 
   const broken = provider(fakeFetch(529, { error: { type: "overloaded_error" } }));
   await assert.rejects(broken.chat([{ role: "user", content: "x" }]), /anthropic 529/);
+});
+
+test("thinking.display is only sent to adaptive-thinking models", async () => {
+  let sent: Record<string, unknown> = {};
+  const p = provider(
+    fakeFetch(200, { content: [{ type: "text", text: "ok" }] }, (b) => {
+      sent = b;
+    }),
+    { model: "claude-haiku-4-5" },
+  );
+  await p.chat([{ role: "user", content: "hi" }]);
+  assert.equal("thinking" in sent, false);
+});
+
+test("a summarized thinking block surfaces as reply.thinking", async () => {
+  const p = provider(
+    fakeFetch(200, {
+      content: [
+        { type: "thinking", thinking: "The spec needs a canvas.", signature: "s" },
+        { type: "text", text: "ok" },
+      ],
+    }),
+  );
+  const reply = await p.chat([{ role: "user", content: "hi" }]);
+  assert.equal(reply.thinking, "The spec needs a canvas.");
 });

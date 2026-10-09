@@ -26,6 +26,9 @@ interface OAIToolCall {
 interface OAIMessage {
   role: string;
   content: string | null;
+  /** reasoning text some compatible servers return (DeepSeek, OpenRouter, vLLM…) */
+  reasoning_content?: string;
+  reasoning?: string;
   tool_calls?: OAIToolCall[];
   tool_call_id?: string;
   name?: string;
@@ -93,13 +96,18 @@ export class CloudProvider implements Provider {
     }
     const json = (await res.json()) as {
       choices?: Array<{ message: OAIMessage }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      };
     };
     const message = fromOpenAI(json.choices?.[0]?.message);
     if (json.usage) {
       message.usage = {
         inputTokens: json.usage.prompt_tokens ?? 0,
         outputTokens: json.usage.completion_tokens ?? 0,
+        cachedInputTokens: json.usage.prompt_tokens_details?.cached_tokens ?? 0,
       };
     }
     return message;
@@ -141,7 +149,10 @@ function fromOpenAI(m: OAIMessage | undefined): ChatMessage {
       arguments: safeParseObject(tc.function.arguments),
     },
   }));
-  return { role: "assistant", content: m.content ?? "", tool_calls };
+  const out: ChatMessage = { role: "assistant", content: m.content ?? "", tool_calls };
+  const reasoning = m.reasoning_content ?? m.reasoning;
+  if (typeof reasoning === "string" && reasoning.trim()) out.thinking = reasoning;
+  return out;
 }
 
 function safeParseObject(raw: string): Record<string, unknown> {
