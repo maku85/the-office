@@ -2,7 +2,7 @@
  * Deterministic sanity checks on the decoded floor plan. WARNINGS ONLY — the
  * office still renders; you just find out you parked a desk on a wall.
  *
- * Shared by render.js (console.warn on load) and scripts/build-layout.mjs
+ * Shared by render.world.js (console.warn on load) and scripts/build-layout.mjs
  * (prints them). Kept a plain browser-style script that sets a global so both
  * can load it the same way (new Function("window", src)).
  */

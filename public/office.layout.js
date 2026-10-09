@@ -1,5 +1,5 @@
 /*
- * THE OFFICE FLOOR PLAN — decoded by render.js at load. Rearrange the office by
+ * THE OFFICE FLOOR PLAN — decoded by render.world.js at load. Rearrange the office by
  * editing this file (or office.tiled.json in Tiled, then `npm run map`).
  *
  * GENERATED from public/office.tiled.json by scripts/build-layout.mjs. To hand-

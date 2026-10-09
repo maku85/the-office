@@ -1,0 +1,187 @@
+// The office floor plan decoded into runtime data, plus the walkable grid and
+// pathfinding. Pure — no DOM, no canvas — so it also loads in Node for tests:
+//   new Function("window", src)(win)   →   win.OfficeRender.world
+// The FLOOR PLAN itself is data (office.layout.js, loaded first): rearrange the
+// office by editing that file, not this one.
+
+(function (ns) {
+  const TILE = 16;
+  const SCALE = 3;
+  const PX = TILE * SCALE;
+
+  // ── decode the floor plan from office.layout.js ──────────────────────────
+  const L = window.OFFICE_LAYOUT || { tiles: ["#"], objects: [], zones: [] };
+  const MAP = L.tiles;
+  const COLS = MAP[0].length;
+  const ROWS = MAP.length;
+  const SOLID = new Set(["#", "w"]); // # wall  ·  w meeting wall
+  const WALK = new Set([".", "m", "d"]); // . floor  ·  m carpet  ·  d door
+
+  const _objs = L.objects || [];
+  const _pick = (type) => _objs.filter((o) => o.type === type);
+  const _one = (type, fallback) => _pick(type)[0] || fallback;
+
+  const DESKS = {};
+  for (const d of _pick("desk")) {
+    // desk ids are a contract with the engine (agent_registered.desk)
+    DESKS[d.id] = { deskC: d.col, deskR: d.row, seatC: d.seat[0], seatR: d.seat[1], face: d.face };
+  }
+  const PLANTS = _pick("plant").map((p) => ({ c: p.col, r: p.row }));
+  const WATER = ((w) => ({ c: w.col, r: w.row }))(_one("water", { col: 0, row: 0 }));
+  const SNACK = ((s) => ({ c: s.col, r: s.row }))(_one("snack", { col: 0, row: 0 }));
+  const BREAK_TILES = _pick("break").map((b) => ({ c: b.col, r: b.row }));
+  // library: bookshelves against a wall, the reading spot one tile to their left
+  const LIBRARY_SHELVES = _pick("shelf").map((s) => ({ c: s.col, r: s.row }));
+  const LIBRARY_TILES = LIBRARY_SHELVES.map((s) => ({ c: s.c - 1, r: s.r }));
+  const TABLE = ((t) => ({ c0: t[0], r0: t[1], c1: t[2], r1: t[3] }))(
+    _one("table", { rect: [0, 0, 0, 0] }).rect,
+  );
+  const DOOR = ((d) => ({ c: d.col, r: d.row }))(_one("door", { col: 0, row: 0 }));
+
+  // kanban board on the bottom wall: `panel` is where it's drawn, `cells` where
+  // a worker stands to post / take a card
+  const _board = _one("board", { panel: [0, 0], cells: [] });
+  const BOARD = { c0: _board.panel[0], cols: _board.panel[1] };
+  const BOARD_TILES = _board.cells.map(([c, r]) => ({ c, r }));
+
+  // decorative props: { type:"prop", sprite, col, row, w?, h?, solid? }. `sprite`
+  // is an atlas key (plant, chair, table, carpet, wall…) or an image path under
+  // /assets. `solid` blocks pathfinding. Loaded images live in PROP_IMG.
+  const isImgPath = (s) => /[/]/.test(s) || /\.(png|webp|gif|jpe?g)$/i.test(s || "");
+  const PROPS = _pick("prop").map((p) => ({
+    c: p.col,
+    r: p.row,
+    w: p.w || 1,
+    h: p.h || 1,
+    sprite: p.sprite || "",
+    solid: !!p.solid,
+  }));
+  const PROP_IMG = {};
+  const PROP_SOLID = new Set();
+  for (const p of PROPS) {
+    if (!p.solid) continue;
+    for (let dc = 0; dc < p.w; dc++)
+      for (let dr = 0; dr < p.h; dr++) PROP_SOLID.add(`${p.c + dc},${p.r + dr}`);
+  }
+
+  // role zones (mirrors HIRE_ZONES in office.ts): a faint labelled wash behind
+  // a group of hire desks
+  const ZONES = (L.zones || []).map((z) => ({
+    desks: z.desks,
+    c0: z.rect[0],
+    r0: z.rect[1],
+    c1: z.rect[2],
+    r1: z.rect[3],
+    label: z.label,
+    tint: z.tint,
+  }));
+
+  // sanity-check the floor plan (warnings only — see office.validate.js)
+  if (window.OFFICE_LAYOUT && typeof window.validateOfficeLayout === "function") {
+    for (const w of window.validateOfficeLayout(window.OFFICE_LAYOUT)) {
+      console.warn(`[office.layout] ${w}`);
+    }
+  }
+
+  /* ---------- grid + pathfinding ---------- */
+
+  const grid = MAP.map((r) => r.split(""));
+  function solidAt(cc, rr) {
+    if (cc < 0 || rr < 0 || cc >= COLS || rr >= ROWS) return true;
+    const ch = grid[rr][cc];
+    if (SOLID.has(ch)) return true;
+    if (PROP_SOLID.has(cc + "," + rr)) return true;
+    if (cc >= TABLE.c0 && cc <= TABLE.c1 && rr >= TABLE.r0 && rr <= TABLE.r1) return true;
+    if (cc === WATER.c && rr === WATER.r) return true;
+    for (const pl of PLANTS) if (pl.c === cc && pl.r === rr) return true;
+    for (const s of LIBRARY_SHELVES) if (s.c === cc && s.r === rr) return true;
+    for (const k in DESKS) if (DESKS[k].deskC === cc && DESKS[k].deskR === rr) return true;
+    return false;
+  }
+  function walkable(cc, rr) {
+    if (cc < 0 || rr < 0 || cc >= COLS || rr >= ROWS) return false;
+    return WALK.has(grid[rr][cc]) && !solidAt(cc, rr);
+  }
+
+  /** 4-bit N/E/S/W mask of neighbours matching `glyphs` (outside the map = no). */
+  function tileMask(cc, rr, glyphs) {
+    const same = (c2, r2) =>
+      c2 >= 0 && r2 >= 0 && c2 < COLS && r2 < ROWS && glyphs.has(grid[r2][c2]) ? 1 : 0;
+    return (
+      same(cc, rr - 1) | (same(cc + 1, rr) << 1) | (same(cc, rr + 1) << 2) | (same(cc - 1, rr) << 3)
+    );
+  }
+  const WALL_GLYPHS = new Set(["#", "w"]);
+  const CARPET_GLYPHS = new Set(["m"]);
+  function bfs(start, goal) {
+    if (start.c === goal.c && start.r === goal.r) return [];
+    const key = (c, r) => c + "," + r;
+    const q = [start];
+    const prev = new Map([[key(start.c, start.r), null]]);
+    while (q.length) {
+      const cur = q.shift();
+      if (cur.c === goal.c && cur.r === goal.r) {
+        const path = [];
+        let node = cur;
+        let k = key(node.c, node.r);
+        while (node) {
+          path.unshift(node);
+          const pr = prev.get(k);
+          if (!pr) break;
+          node = pr;
+          k = key(pr.c, pr.r);
+        }
+        return path.slice(1);
+      }
+      for (const [dc, dr] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const nc = cur.c + dc,
+          nr = cur.r + dr,
+          k = key(nc, nr);
+        if (prev.has(k)) continue;
+        if (!walkable(nc, nr) && !(nc === goal.c && nr === goal.r)) continue;
+        prev.set(k, cur);
+        q.push({ c: nc, r: nr });
+      }
+    }
+    return [];
+  }
+  const cx = (c) => c * PX + PX / 2;
+  const cy = (r) => r * PX + PX / 2;
+
+  ns.world = {
+    TILE,
+    SCALE,
+    PX,
+    COLS,
+    ROWS,
+    grid,
+    DESKS,
+    PLANTS,
+    WATER,
+    SNACK,
+    BREAK_TILES,
+    LIBRARY_SHELVES,
+    LIBRARY_TILES,
+    TABLE,
+    DOOR,
+    BOARD,
+    BOARD_TILES,
+    PROPS,
+    PROP_IMG,
+    ZONES,
+    isImgPath,
+    solidAt,
+    walkable,
+    tileMask,
+    WALL_GLYPHS,
+    CARPET_GLYPHS,
+    bfs,
+    cx,
+    cy,
+  };
+})((window.OfficeRender = window.OfficeRender || {}));

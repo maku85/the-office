@@ -165,7 +165,19 @@ skill use, per-task usage) written append-only to `workspace/.office/audit.db`
 (SQLite). Read it back as JSON at `GET /audit?kind=goal&limit=50`. Separate from
 the live Activity panel (ephemeral) and the semantic memory. `OFFICE_AUDIT=0` off.
 
-**Pixel-art office** (`public/render.js`) — a top-down pixel view, no engine.
+**Pixel-art office** (`public/render*.js`) — a top-down pixel view, no engine.
+The renderer is a handful of plain scripts sharing `window.OfficeRender`
+(`render.world.js` floor plan + pathfinding, `render.sprites.js` art,
+`render.labels.js` name plates / bubbles, `render.agents.js` movement,
+`render.input.js` camera + the clickable-scene registry, `render.js` the scene).
+Everything clickable — characters, the whiteboard — is a **hotspot**: the
+highest priority under the pointer gets the click, the hand cursor and the
+tooltip, and `renderer.hotspot({ name, priority, hit, click })` makes anything
+else clickable in one call. The frame loop is adaptive: asleep when the scene is
+at rest, 30 fps while agents stroll or a badge / bubble is up (the eye can't
+tell), 60 fps only while the camera moves — a persistent "waiting for you" badge
+costs ~27% less CPU than the old fixed 60 fps. The pure parts (pathfinding,
+label fitting, hotspots, movement) run in Node and are unit-tested.
 Sprites are baked once at startup into offscreen atlases (a shared tile/furniture
 atlas; one recoloured character sheet per agent with idle / 2-frame walk / sit /
 type poses in three facings) and blitted with `drawImage`. Desks have monitors
@@ -646,7 +658,12 @@ src/
 public/office.layout.js  the floor plan (tile grid + props + zones) as data
 public/office.tiled.json  the same, as a Tiled map (edit visually, then pnpm run map)
 public/office.validate.js floor-plan sanity checks (warnings only)
-public/render.js          procedural pixel-art office renderer
+public/render.world.js    floor plan -> constants, grid, pathfinding (pure)
+public/render.sprites.js  palettes, tile atlas, character sheets, skins
+public/render.labels.js   name plates, status chips, bubbles, label fitting
+public/render.agents.js   where agents go and how they walk (pure)
+public/render.input.js    camera + clickable-scene registry (hotspots)
+public/render.js          the renderer: ties the above together, draws the scene
 public/app.js             event-stream client + side panels
 public/assets/pixel-agents/ bundled environment tiles (MIT, from pixel-agents)
 scripts/build-layout.mjs Tiled map <-> office.layout.js converter (pnpm run map)

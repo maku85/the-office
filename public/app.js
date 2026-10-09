@@ -1,5 +1,5 @@
 // The Office — event-stream client. Maintains office state from the WebSocket
-// feed and drives the side panels; the pixel-art view is rendered by render.js.
+// feed and drives the side panels; the pixel-art view is rendered by render*.js.
 
 const canvas = document.getElementById("office");
 const logEl = document.getElementById("log");
@@ -1494,9 +1494,23 @@ function renderMemory() {
 let sleeping = false;
 let settleFrames = 0;
 
+// How fast to draw. renderer.draw() returns 0 (at rest), 1 (agents strolling, a
+// huddle, a bubble — the eye can't tell 30 fps from 60 there) or 2 (the camera
+// is moving: full rate). At level 1 a frame that comes too soon is skipped, so
+// a 60 Hz display draws every other frame — half the work for the same picture.
+const AMBIENT_FRAME_MS = 28;
+let lastDrawAt = 0;
+let drawLevel = 0;
+
 function frame() {
-  const busy = renderer.draw(agents, tasks, performance.now());
-  if (busy) {
+  const now = performance.now();
+  if (drawLevel === 1 && now - lastDrawAt < AMBIENT_FRAME_MS) {
+    requestAnimationFrame(frame);
+    return;
+  }
+  lastDrawAt = now;
+  drawLevel = renderer.draw(agents, tasks, now);
+  if (drawLevel) {
     settleFrames = 0;
     requestAnimationFrame(frame);
   } else if (settleFrames < 3) {
