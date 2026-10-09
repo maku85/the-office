@@ -236,6 +236,43 @@ Before you try again:
 Do NOT repeat the approach that just failed.`;
 }
 
+/** Appended to the manager's brief when reviewStyle is "senior". */
+export const MANAGER_SENIOR = `Every worker's draft is reviewed by a senior of the same role, on the stronger
+model, before it counts. So leave "modelTier" unset (drafts default to the light
+model) unless a task is genuinely hard; still set "reviewedBy" to QA where the
+SPEC's acceptance criteria must be checked.`;
+
+/** A senior of the author's own role reviews the craft of a draft. */
+export function seniorReviewPrompt(
+  task: Task,
+  role: string,
+  goal: string,
+  project?: string,
+): string {
+  return `You are now the SENIOR ${role.toUpperCase()} of the office, reviewing a draft
+written by a more junior ${role}. You do NOT change it.
+
+OVERALL GOAL: ${goal}
+
+THE TASK: ${task.title}
+${task.details}
+
+THEIR SUMMARY:
+${task.result ?? "(nothing)"}
+
+${contextSection(project, "The project + what changed (already loaded for you):")}Open the files this task produced (read_file / list_files) and judge the CRAFT as
+an experienced ${role} would: correctness, bugs and edge cases, fit with the
+SPEC / DESIGN, structure and readability, anything a client would notice.
+Acceptance against the SPEC is QA's job; rendering is covered by the office's
+automatic checks; things nobody here can measure are not problems.
+
+Then call submit_review once:
+- "request_changes" only for real defects — "feedback" as a numbered list
+  "1. <what is wrong> — <where>", at most 5 lines, no code.
+- "approve" when a client would accept it. Polish goes in "suggestions".
+After submit_review, reply with one short line.`;
+}
+
 /** The manager checks one finished task before the next one starts. */
 export function managerTaskReviewPrompt(task: Task, goal: string, project?: string): string {
   return `Checkpoint: ${task.assignee} finished a task. Verify it before the team moves on.

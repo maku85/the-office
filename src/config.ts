@@ -248,6 +248,13 @@ export const config = {
     : preset
       ? "all"
       : "off") as "off" | "tasks" | "final" | "all",
+  /** Who checks a task before it counts. "peer" (default): the reviewer the
+   *  manager names (usually QA). "senior": the draft runs on the light tier
+   *  unless the manager asked for heavy, and a senior of the *same role* — a
+   *  fresh context on the heavy tier — reviews its craft first; QA then checks
+   *  the SPEC as before. Compare the two with `pnpm run ab`. */
+  reviewStyle:
+    process.env.OFFICE_REVIEW_STYLE === "senior" ? ("senior" as const) : ("peer" as const),
   /** Fix-up rounds the manager may run after rejecting the final result; still
    *  rejected after these, the goal fails (branch kept, nothing merged). */
   finalReviewRounds: Math.max(0, Number(process.env.OFFICE_FINAL_REVIEW_ROUNDS ?? 1)),

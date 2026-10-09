@@ -320,6 +320,24 @@ manager treat anything unverifiable as a suggestion, not a reason to reject.
 An unverifiable criterion used to loop a goal through rework it could never
 pass.
 
+**Review styles + A/B** — `OFFICE_REVIEW_STYLE=peer` (default) has each task
+checked by the reviewer the manager names (usually QA). `senior` drafts
+routine work on the light tier and has a **senior of the same role** — a fresh
+context on the heavy tier, with a craft-review prompt — review it before QA
+checks the SPEC; the manager's explicit `modelTier` still wins, QA's own
+reports are exempt. Which is cheaper for the same result is an empirical
+question, so measure it:
+
+```bash
+pnpm run ab -- --goal "Crea una landing page semplice per …" --runs 2 --max-quota 30
+```
+
+It runs the goal with each style, alternating, in throwaway workspaces
+(approvals auto-denied), stops early past the quota budget or a per-run
+time / token cap, and prints + saves (`<workspace>/.office/ab/`) a table:
+success, median time and tokens, 5h quota spent, reworks, gate failures. Every
+recap also records the settings it ran with.
+
 **Project recap** — when a goal ends (done or failed) the office emits a
 `goal_recap` and the UI opens a summary: duration, how many agents and models
 worked on it, runs and model turns, tokens (in / out / from cache), the
@@ -498,6 +516,7 @@ built-in demo goal on boot).
 | `OFFICE_CLAUDE_TIMEOUT_MS` | `1800000` | hard timeout for one Claude Code task run |
 | `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
 | `OFFICE_LAYOUT` / `OFFICE_LAYOUT_WIDTHS` / `OFFICE_CHROME` | on / `360,768,1440` / *(auto)* | real-browser layout gate after each task (needs Chrome) |
+| `OFFICE_REVIEW_STYLE` | `peer` | `senior`: light-tier drafts reviewed by a same-role senior on the heavy tier (compare with `pnpm run ab`) |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
 | `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |

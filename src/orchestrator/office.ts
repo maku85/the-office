@@ -32,6 +32,7 @@ import {
   managerAnswerPrompt,
   checkInPrompt,
   managerTaskReviewPrompt,
+  seniorReviewPrompt,
   finalReviewPrompt,
   fixPlanPrompt,
 } from "../agents/prompts.ts";
@@ -670,7 +671,7 @@ export class Office {
             ? retryPrompt(base, retryNote)
             : base;
         task.result = await worker.runTask(prompt, tree, {
-          tier: task.tier,
+          tier: this.authorTier(task),
           escalate: config.escalate && (task.revisions > 0 || !!retryNote),
         });
         retryNote = undefined; // the turn completed
@@ -732,6 +733,28 @@ export class Office {
 
       // past the rework budget, what we have is what ships
       if (task.revisions >= config.maxRevisions) break;
+
+      // senior of the same role reviews the craft (reviewStyle "senior")
+      if (this.hasSeniorReview(task)) {
+        const role = this.roles.get(task.assignee) ?? "specialist";
+        task.status = "reviewing";
+        this.emitTask(task);
+        const by = `${task.assignee} (senior)`;
+        const v = await this.seniorReview(worker, task, role, goalText, tree, goalId);
+        this.bus.emit({
+          type: "review",
+          task: task.title,
+          by,
+          verdict: v.verdict,
+          feedback: v.feedback,
+          suggestions: v.suggestions,
+        });
+        if (v.verdict !== "approve") {
+          task.revisions++;
+          feedback = v.feedback || "The senior sent this back: fix the defects in the craft.";
+          continue;
+        }
+      }
 
       const reviewer = task.reviewedBy ? this.workers.get(task.reviewedBy) : undefined;
       if (reviewer) {
@@ -992,6 +1015,45 @@ export class Office {
       text: `smoke check failed for "${task.title}" — sending back for rework`,
     });
     return report;
+  }
+
+  /** The draft's tier: the manager's pick, else — in senior style — light
+   *  (the senior on the heavy tier catches what the draft misses). */
+  private authorTier(task: Task): "heavy" | "light" | undefined {
+    if (task.tier) return task.tier;
+    return config.reviewStyle === "senior" && this.hasSeniorReview(task) ? "light" : undefined;
+  }
+
+  /** Senior style reviews every craft role; QA's own reports and the manager are exempt. */
+  private hasSeniorReview(task: Task): boolean {
+    if (config.reviewStyle !== "senior") return false;
+    const role = (this.roles.get(task.assignee) ?? "").toLowerCase();
+    return role !== "qa" && role !== "manager";
+  }
+
+  /** A fresh-context review by a senior of the author's role, on the heavy
+   *  tier. Errors or no verdict count as approve, like any review. */
+  private async seniorReview(
+    worker: AgentLike,
+    task: Task,
+    role: string,
+    goalText: string,
+    tree: string,
+    goalId: string,
+  ): Promise<ReviewVerdict> {
+    this.pendingReview = null;
+    try {
+      await this.awaitCapacity([this.manager?.id ?? "carol", task.assignee]);
+      const project = await this.projectContext(tree, goalId);
+      await worker.runTask(seniorReviewPrompt(task, role, goalText, project), tree, {
+        tier: "heavy",
+      });
+    } catch {
+      return { verdict: "approve" };
+    }
+    const result = this.pendingReview ?? { verdict: "approve" as const };
+    this.pendingReview = null;
+    return result;
   }
 
   /** One review turn. A reviewer that errors or never submits counts as approve. */
@@ -1378,6 +1440,12 @@ export class Office {
           ...(t.status === "failed" && t.result ? { error: t.result.slice(0, 400) } : {}),
         })),
         roleOf: (id) => this.roles.get(id) ?? "",
+        settings: {
+          profile: config.profile,
+          reviewStyle: config.reviewStyle,
+          managerReview: config.managerReview,
+          maxRevisions: config.maxRevisions,
+        },
       });
       if (this.recapDir) {
         try {

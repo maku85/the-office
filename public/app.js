@@ -357,7 +357,18 @@ function showRecap(goalId) {
       ),
     );
   }
-  body.append(el("div", { className: "goal" }, r.text), stats);
+  body.append(el("div", { className: "goal" }, r.text));
+  if (r.settings) {
+    const s = r.settings;
+    body.append(
+      el(
+        "div",
+        { className: "file" },
+        `${s.profile} · review: ${s.reviewStyle} · manager review: ${s.managerReview} · max revisions: ${s.maxRevisions}`,
+      ),
+    );
+  }
+  body.append(stats);
 
   body.append(
     el("h3", null, "Agents"),

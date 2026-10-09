@@ -81,6 +81,7 @@ export class RecapCollector {
     commit?: string;
     tasks: GoalRecapEvent["tasks"];
     roleOf: (agent: string) => string;
+    settings?: GoalRecapEvent["settings"];
   }): GoalRecapEvent {
     const agents: AgentRow[] = [...this.agents.values()].map(({ modelSet, ...a }) => ({
       ...a,
@@ -112,6 +113,7 @@ export class RecapCollector {
       status: input.status,
       ms: input.ms,
       commit: input.commit,
+      settings: input.settings,
       totals: {
         agents: agents.length,
         models: models.length,
@@ -185,6 +187,12 @@ export function formatRecap(r: GoalRecapEvent): string {
     `- **Tokens:** ${fmtTokens(t.inputTokens)} in (${fmtTokens(t.cachedInputTokens)} from cache) / ${fmtTokens(t.outputTokens)} out`,
     `- **Cost:** ${cost}`,
   ];
+  if (r.settings) {
+    const s = r.settings;
+    lines.push(
+      `- **Settings:** profile ${s.profile} · review style ${s.reviewStyle} · manager review ${s.managerReview} · max revisions ${s.maxRevisions}`,
+    );
+  }
   if (r.quota) {
     const q = r.quota;
     lines.push(

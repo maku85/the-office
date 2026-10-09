@@ -197,6 +197,13 @@ export interface GoalRecapEvent {
   commit?: string;
   /** where the Markdown copy was saved, if it was */
   file?: string;
+  /** the settings the goal ran with — labels A/B comparisons */
+  settings?: {
+    profile: string;
+    reviewStyle: "peer" | "senior";
+    managerReview: string;
+    maxRevisions: number;
+  };
   totals: {
     agents: number;
     models: number;

@@ -20,7 +20,7 @@ import { preflight } from "./llm/preflight.ts";
 import { findChrome, makeChromeLayoutChecker } from "./orchestrator/layout.ts";
 import { Agent } from "./agents/agent.ts";
 import { ROLES } from "./agents/roles.ts";
-import { MANAGER_TIERS, MANAGER_VERIFY } from "./agents/prompts.ts";
+import { MANAGER_SENIOR, MANAGER_TIERS, MANAGER_VERIFY } from "./agents/prompts.ts";
 import { toolsetFor, type ToolsetDeps } from "./tools/toolsets.ts";
 import { makeRunTests } from "./tools/filesystem.ts";
 import { makeAssignTask } from "./tools/assign.ts";
@@ -78,7 +78,9 @@ async function main(): Promise<void> {
   console.log(
     `models (${config.profile}) → manager: ${managerProvider.label}   heavy: ${config.modelHeavy}   light: ${config.modelLight}`,
   );
-  console.log(`manager review: ${config.managerReview}`);
+  console.log(
+    `manager review: ${config.managerReview} · review style: ${config.reviewStyle} · max revisions: ${config.maxRevisions}`,
+  );
   const roleSpecs = Object.fromEntries(
     Object.entries(config.roleModels).map(([role, spec]) => [
       `OFFICE_MODEL_${role.toUpperCase()}`,
@@ -143,6 +145,7 @@ async function main(): Promise<void> {
     const parts = [r.systemPrompt];
     if (isManager && config.modelHeavy !== config.modelLight) parts.push(MANAGER_TIERS);
     if (isManager && config.managerReview !== "off") parts.push(MANAGER_VERIFY);
+    if (isManager && config.reviewStyle === "senior") parts.push(MANAGER_SENIOR);
     const roleSkills = skills.resolve(r.skills);
     if (roleSkills) parts.push(roleSkills);
     const idx = skills.index(isManager ? undefined : [roleKey]);
