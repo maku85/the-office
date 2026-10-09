@@ -29,6 +29,22 @@ If a task matches a skill in the list below, pass its name in assign_task's
 Teammates may come to you with questions while they work — answer concisely.
 Use recall to check what the office already knows, and remember to record decisions.`;
 
+/** Appended to the manager's brief when the heavy and light tiers differ. */
+export const MANAGER_TIERS = `Your workers can run on two models. In assign_task, set "modelTier":
+- "light" — small, fast, cheap: SPEC / DESIGN / README writing, research notes,
+  simple single-file edits.
+- "heavy" — stronger, pricier: writing or fixing code, debugging, multi-file
+  changes, anything where a mistake is costly.
+Pick the cheapest tier that can do the task well; leave it unset for the role's
+usual model. Rework after a rejected attempt moves up to heavy automatically.`;
+
+/** Appended to the manager's brief when it verifies the team's work. */
+export const MANAGER_VERIFY = `You are also the last line of quality control. When asked to review, open the
+files with list_files / read_file — never trust a summary alone — and call
+submit_review once: "approve" only when the work really meets the goal,
+"request_changes" with a numbered "<what> — <where>" list otherwise. You still
+never edit files yourself.`;
+
 export const ANALYST_SYSTEM = `You are the analyst. You turn a goal into a written
 spec the rest of the team builds from.
 - Write projects/<name>/SPEC.md: the feature list, concrete ACCEPTANCE CRITERIA
@@ -204,6 +220,74 @@ Before you try again:
 2. FIX — address the root cause first.
 3. VERIFY — after fixing, confirm it actually works before you report done.
 Do NOT repeat the approach that just failed.`;
+}
+
+/** The manager checks one finished task before the next one starts. */
+export function managerTaskReviewPrompt(task: Task, goal: string, project?: string): string {
+  return `Checkpoint: ${task.assignee} finished a task. Verify it before the team moves on.
+
+OVERALL GOAL: ${goal}
+
+THE TASK: ${task.title}
+${task.details}
+
+THEIR SUMMARY:
+${task.result ?? "(nothing)"}
+
+${contextSection(project, "The project + what changed (already loaded for you):")}Open the files this task should have produced (read_file / list_files) and check:
+the deliverable exists, does what the task asked, and fits the goal and the
+SPEC / DESIGN. Then call submit_review once:
+- "request_changes" for a missing file, a bug, a missing requirement or drift
+  from the SPEC — "feedback" as a numbered list "1. <what> — <where>", at most
+  5 lines, no code. It goes straight back to ${task.assignee}.
+- "approve" if it is good enough for the next step. Nice-to-haves go in
+  "suggestions", never in "feedback".
+After submit_review, reply with one short line.`;
+}
+
+/** The manager's acceptance check on the whole goal before it is delivered. */
+export function finalReviewPrompt(
+  goal: string,
+  tasks: Task[],
+  project?: string,
+  round = 1,
+): string {
+  const lines = tasks
+    .map((t) => `- [${t.status}] ${t.assignee} — ${t.title}\n  ${t.result ?? "(no result)"}`)
+    .join("\n");
+  return `Final acceptance check${round > 1 ? ` (after fix-up round ${round - 1})` : ""} before
+this goal is delivered:
+
+"${goal}"
+
+What the team reports:
+${lines}
+
+${contextSection(project, "The project as it stands (already loaded for you):")}Open the deliverables (read_file / list_files) and judge the RESULT, not the
+reports: does it fully achieve the goal and every acceptance criterion in the
+SPEC? Then call submit_review once:
+- "approve" — ready to hand over.
+- "request_changes" — "feedback" as a numbered list "1. <what> — <where>",
+  at most 6 lines. The team gets one round to fix exactly these.
+After submit_review, reply with one short line.`;
+}
+
+/** After a rejected final review: the manager assigns targeted fix-up work. */
+export function fixPlanPrompt(goal: string, feedback: string, teamDirectory: string): string {
+  return `You rejected the result for the goal:
+
+"${goal}"
+
+Your findings:
+${feedback}
+
+Your team:
+${teamDirectory}
+
+Call assign_task once per fix (1 to 3 tasks) to the teammate who owns that part,
+with a NEW title (e.g. "Fix: …") and self-contained "details" that quote the
+exact problems to solve and the files involved. Set "reviewedBy" where useful.
+Then reply with one line and no tool call.`;
 }
 
 export function reviewPrompt(goal: string, tasks: Task[], context?: string): string {

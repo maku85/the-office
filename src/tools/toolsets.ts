@@ -8,7 +8,8 @@ export type Toolset = "reader" | "writer" | "developer" | "analyst" | "manager";
 export interface ToolsetDeps {
   memoryTools: Tool[];
   mcpTools: Tool[];
-  /** given to every worker; only meaningful during a review turn */
+  /** given to every worker (and to the manager when it verifies work);
+   *  only meaningful during a review turn */
   reviewTool?: Tool;
   /** given to every worker: ask the manager a question mid-task */
   askManager?: Tool;
@@ -41,6 +42,8 @@ export function toolsetFor(set: Toolset, deps: ToolsetDeps): Tool[] {
   switch (set) {
     case "manager":
       return [
+        // read-only files + submit_review only when the manager verifies work
+        ...(deps.reviewTool ? [...readerFileTools, deps.reviewTool] : []),
         ...(deps.assignTask ? [deps.assignTask] : []),
         ...(deps.createProject ? [deps.createProject] : []),
         ...(deps.hireTeam ? [deps.hireTeam] : []),

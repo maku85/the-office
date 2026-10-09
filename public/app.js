@@ -152,8 +152,12 @@ function handle(event) {
         a.bubble = `→ ${event.model}`;
         a.bubbleUntil = performance.now() + 4000;
       }
-      log(`${event.agent} → ${event.model} (${event.reason})`, "warn", event.agent);
-      sfx.nudge();
+      log(
+        `${event.agent} → ${event.model} (${event.reason})`,
+        event.reason === "tier" ? "info" : "warn",
+        event.agent,
+      );
+      if (event.reason !== "tier") sfx.nudge();
       break;
     }
     case "agent_dismissed": {
@@ -243,6 +247,7 @@ function handle(event) {
         result: event.result,
         priority: event.priority,
         dependsOn: event.dependsOn,
+        tier: event.tier,
       });
       renderTasks();
       const a = agents.get(event.assignee);
@@ -496,7 +501,17 @@ function log(text, level = "info", who) {
   logEl.scrollTop = logEl.scrollHeight;
 }
 
+/** Set a block heading's counter; `attention` makes the block glow. */
+function setCount(id, n, attention) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = n ? String(n) : "";
+  const block = el.closest(".block");
+  if (block && attention !== undefined) block.classList.toggle("attention", !!attention);
+}
+
 function renderApprovals() {
+  setCount("approvals-count", approvals.size, approvals.size > 0);
   approvalsEl.innerHTML = "";
   if (approvals.size === 0) {
     approvalsEl.innerHTML = '<li class="empty">none pending</li>';
@@ -537,6 +552,7 @@ function renderApprovals() {
 function renderPlans() {
   planEl.innerHTML = "";
   planBlock.hidden = plans.size === 0;
+  planBlock.classList.toggle("attention", plans.size > 0);
   const PRIO = { high: "↑", low: "↓" };
   for (const [requestId, plan] of plans) {
     const li = document.createElement("li");
@@ -545,7 +561,8 @@ function renderPlans() {
         const prio = t.priority && PRIO[t.priority] ? `${PRIO[t.priority]} ` : "";
         const dep = t.dependsOn && t.dependsOn.length ? ` ⋯${t.dependsOn.join(", ")}` : "";
         const rev = t.reviewedBy ? ` · review: ${t.reviewedBy}` : "";
-        return `<span class="detail">${prio}${short(t.title, 44)} — ${t.assignee}${rev}${dep}</span>`;
+        const tier = t.tier ? ` · ${t.tier}` : "";
+        return `<span class="detail">${prio}${short(t.title, 44)} — ${t.assignee}${tier}${rev}${dep}</span>`;
       })
       .join("");
     li.innerHTML = `<span class="action">plan${plan.round > 1 ? ` · round ${plan.round}` : ""}</span>${rows}`;
@@ -584,6 +601,10 @@ function renderPlans() {
 }
 
 function renderGoals() {
+  setCount(
+    "goals-count",
+    [...goals.values()].filter((g) => g.status === "active" || g.status === "queued").length,
+  );
   goalsEl.innerHTML = "";
   if (goals.size === 0) {
     goalsEl.innerHTML = '<li class="empty">no goals yet</li>';
@@ -609,6 +630,8 @@ function renderGoals() {
 }
 
 function renderTasks() {
+  const done = [...tasks.values()].filter((t) => t.status === "done").length;
+  document.getElementById("tasks-count").textContent = tasks.size ? `${done}/${tasks.size}` : "";
   tasksEl.innerHTML = "";
   if (tasks.size === 0) {
     tasksEl.innerHTML = '<li class="empty">no tasks yet</li>';
@@ -625,12 +648,13 @@ function renderTasks() {
         : "";
     li.innerHTML =
       `<span class="glyph">${TASK_GLYPH[t.status] ?? "•"}</span>${prio}` +
-      `${t.title} <span class="who">${t.assignee}</span>${dep}`;
+      `${t.title} <span class="who">${t.assignee}${t.tier ? ` · ${t.tier}` : ""}</span>${dep}`;
     tasksEl.appendChild(li);
   }
 }
 
 function renderMemory() {
+  setCount("memory-count", memories.size);
   memoryEl.innerHTML = "";
   if (memories.size === 0) {
     memoryEl.innerHTML = '<li class="empty">nothing on record</li>';
@@ -677,6 +701,37 @@ function wakeRender() {
 
 const renderer = new OfficeRenderer(canvas, wakeRender);
 requestAnimationFrame(frame);
+
+// fit the office to the space it has (and re-fit on resize / zoom / DPR change)
+const viewportEl = document.getElementById("viewport");
+function fitOffice() {
+  const cs = getComputedStyle(viewportEl);
+  const w = viewportEl.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const h = viewportEl.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  renderer.resize(w, h, window.devicePixelRatio || 1);
+}
+if (window.ResizeObserver) new ResizeObserver(fitOffice).observe(viewportEl);
+window.addEventListener("resize", fitOffice);
+fitOffice();
+
+/* ---------- collapsible panel blocks (remembered per browser) ---------- */
+
+for (const block of document.querySelectorAll(".block[data-block]")) {
+  const key = `office.collapsed.${block.dataset.block}`;
+  try {
+    if (localStorage.getItem(key) === "1") block.classList.add("collapsed");
+  } catch {
+    /* private mode */
+  }
+  block.querySelector("h2").addEventListener("click", () => {
+    const collapsed = block.classList.toggle("collapsed");
+    try {
+      localStorage.setItem(key, collapsed ? "1" : "0");
+    } catch {
+      /* private mode */
+    }
+  });
+}
 
 /* ---------- websocket ---------- */
 

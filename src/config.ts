@@ -3,6 +3,33 @@ import { readFileSync } from "node:fs";
 
 const MODEL = process.env.OFFICE_MODEL ?? "qwen3:8b";
 
+export type ModelTier = "top" | "heavy" | "light";
+
+/** Cloud presets for OFFICE_PROFILE: one model per tier. `top` runs the manager
+ *  (plan + verify), `heavy` / `light` the workers. Any OFFICE_MODEL_TOP / _HEAVY /
+ *  _LIGHT still wins over the preset. */
+export const PROFILES: Record<string, Record<ModelTier, string>> = {
+  anthropic: {
+    top: "anthropic:claude-opus-5-5",
+    heavy: "anthropic:claude-sonnet-5-5",
+    light: "anthropic:claude-haiku-5-5",
+  },
+  openai: {
+    top: "openai:gpt-5.6-sol",
+    heavy: "openai:gpt-5.6-terra",
+    light: "openai:gpt-5.6-luna",
+  },
+};
+
+const PROFILE = (process.env.OFFICE_PROFILE ?? "local").trim().toLowerCase();
+if (PROFILE !== "local" && !PROFILES[PROFILE]) {
+  console.warn(`[config] unknown OFFICE_PROFILE "${PROFILE}" — using local models`);
+}
+const preset = PROFILES[PROFILE];
+
+const MANAGER_REVIEW = new Set(["off", "tasks", "final", "all"]);
+const managerReviewEnv = (process.env.OFFICE_MANAGER_REVIEW ?? "").trim().toLowerCase();
+
 /** Optional $/1M-token prices, from OFFICE_PRICING (a JSON file path):
  *  { "gemini-2.5-flash": { "in": 0.30, "out": 2.50 }, … }. Keys match the model
  *  id or the provider-prefixed label. Absent / unmatched models cost 0. */
@@ -20,7 +47,7 @@ if (process.env.OFFICE_PRICING) {
 const roleModels: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) {
   const m = /^OFFICE_MODEL_([A-Z0-9]+)$/.exec(k);
-  if (m && v && m[1] !== "HEAVY" && m[1] !== "LIGHT") {
+  if (m && v && m[1] !== "HEAVY" && m[1] !== "LIGHT" && m[1] !== "TOP") {
     roleModels[m[1].toLowerCase()] = v;
   }
 }
@@ -33,11 +60,17 @@ export const config = {
   ollamaHost: process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434",
   /** Default local brain for any role without a tier or explicit override. */
   model: MODEL,
-  /** Two local tiers. Each role carries a `tier`; this maps it to a model.
-   *  Both default to `model`, so nothing changes until you set them. Typical
-   *  18 GB setup: OFFICE_MODEL_HEAVY=qwen3:14b, OFFICE_MODEL_LIGHT=qwen3:4b. */
-  modelHeavy: process.env.OFFICE_MODEL_HEAVY || MODEL,
-  modelLight: process.env.OFFICE_MODEL_LIGHT || MODEL,
+  /** `local` (default), `anthropic` or `openai` — fills the three tiers below
+   *  from {@link PROFILES} and turns manager verification on. */
+  profile: preset ? PROFILE : "local",
+  /** Model tiers. Each role carries a `tier`; this maps it to a model spec. The
+   *  manager may also pick `heavy` / `light` per task. Without a profile all
+   *  default to `model`, so nothing changes until you set them. Typical 18 GB
+   *  setup: OFFICE_MODEL_HEAVY=qwen3:14b, OFFICE_MODEL_LIGHT=qwen3:4b. */
+  modelHeavy: process.env.OFFICE_MODEL_HEAVY || preset?.heavy || MODEL,
+  modelLight: process.env.OFFICE_MODEL_LIGHT || preset?.light || MODEL,
+  /** The manager's tier (plans, reviews, verifies). Defaults to the heavy tier. */
+  modelTop: process.env.OFFICE_MODEL_TOP || preset?.top || process.env.OFFICE_MODEL_HEAVY || MODEL,
   /** Per-role overrides (OFFICE_MODEL_<ROLE>), highest precedence. A value may be
    *  a `|`-separated chain, e.g. `cloud:gemini-2.5-flash|qwen3:8b` — the pool
    *  builds a FailoverProvider that walks the chain on quota / budget exhaustion. */
@@ -71,6 +104,17 @@ export const config = {
    *  Works with OpenAI, Groq, Gemini's compat endpoint, OpenRouter, LM Studio… */
   cloudBaseUrl: process.env.OFFICE_CLOUD_BASE_URL ?? "https://api.openai.com/v1",
   cloudApiKey: process.env.OFFICE_CLOUD_API_KEY ?? "",
+  /** OpenAI, for `openai:<model>` specs (reasoning models: no temperature sent). */
+  openaiBaseUrl: process.env.OFFICE_OPENAI_BASE_URL ?? "https://api.openai.com/v1",
+  openaiApiKey: process.env.OFFICE_OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "",
+  /** Anthropic native Messages API, for `anthropic:<model>` specs. */
+  anthropicBaseUrl: process.env.OFFICE_ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1",
+  anthropicApiKey: process.env.OFFICE_ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? "",
+  /** Opt Opus / Sonnet / Fable requests into Anthropic's server-side refusal
+   *  fallback (`fallbacks: "default"`). OFFICE_ANTHROPIC_FALLBACKS=0 to disable. */
+  anthropicFallbacks: process.env.OFFICE_ANTHROPIC_FALLBACKS !== "0",
+  /** max_tokens per cloud reply (Anthropic requires one). */
+  maxOutputTokens: Math.max(256, Number(process.env.OFFICE_MAX_OUTPUT_TOKENS ?? 16_000)),
   /** How many memories to pull into context per recall. */
   recallK: Number(process.env.OFFICE_RECALL_K ?? 4),
   /** Recall score = wᶜ·cosine + wʳ·recency + wⁱ·importance. From
@@ -159,7 +203,23 @@ export const config = {
   seedTeam: process.env.OFFICE_SEED_TEAM === "1",
   /** Keep hired agents after their goal finishes. Default: send them home. */
   keepHires: process.env.OFFICE_KEEP_HIRES === "1",
-  /** Manager does a short check-in after each task. */
+  /** How much the manager verifies, on its own (top-tier) model:
+   *  "tasks" = review every finished task (rework on request_changes),
+   *  "final" = an acceptance review of the whole goal before it merges (a
+   *  rejection triggers fix-up tasks), "all" = both, "off" = neither.
+   *  Default: "all" with a cloud profile, "off" for local models. */
+  managerReview: (MANAGER_REVIEW.has(managerReviewEnv)
+    ? managerReviewEnv
+    : preset
+      ? "all"
+      : "off") as "off" | "tasks" | "final" | "all",
+  /** Fix-up rounds the manager may run after rejecting the final result; still
+   *  rejected after these, the goal fails (branch kept, nothing merged). */
+  finalReviewRounds: Math.max(0, Number(process.env.OFFICE_FINAL_REVIEW_ROUNDS ?? 1)),
+  /** Rework / retry attempts of a light-tier task run on the heavy tier.
+   *  OFFICE_ESCALATE=0 keeps every attempt on the task's own tier. */
+  escalate: process.env.OFFICE_ESCALATE !== "0",
+  /** Manager does a short check-in after each task (skipped while it reviews tasks). */
   checkIns: process.env.OFFICE_CHECK_INS !== "0",
   /** How often to sample machine + Ollama state for the UI (ms). 0 disables. */
   systemPollMs: Number(process.env.OFFICE_SYSTEM_POLL_MS ?? 4000),

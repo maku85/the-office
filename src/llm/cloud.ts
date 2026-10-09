@@ -6,6 +6,13 @@ export interface CloudOptions {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** label prefix, e.g. `openai` → `openai:gpt-5.6-sol` (default `cloud`) */
+  name?: string;
+  /** sampling temperature; `null` = don't send one (reasoning models reject it).
+   *  Default 0.4. Dropped automatically if the endpoint answers 400 over it. */
+  temperature?: number | null;
+  /** `reasoning_effort` for reasoning models (minimal · low · medium · high …) */
+  reasoningEffort?: string;
   /** Injectable for tests. */
   fetchFn?: typeof fetch;
 }
@@ -37,36 +44,52 @@ export class CloudProvider implements Provider {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly fetchFn: typeof fetch;
+  private temperature: number | null;
+  private readonly reasoningEffort?: string;
 
   constructor(opts: CloudOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/$/, "");
     this.apiKey = opts.apiKey;
     this.model = opts.model;
     this.fetchFn = opts.fetchFn ?? fetch;
-    this.label = `cloud:${opts.model}`;
+    this.label = `${opts.name ?? "cloud"}:${opts.model}`;
+    this.temperature = opts.temperature === undefined ? 0.4 : opts.temperature;
+    this.reasoningEffort = opts.reasoningEffort;
   }
 
   async chat(messages: ChatMessage[], tools?: ToolFunctionSpec[]): Promise<ChatMessage> {
     const body: Record<string, unknown> = {
       model: this.model,
       messages: messages.map(toOpenAI),
-      temperature: 0.4,
     };
+    if (this.temperature !== null) body.temperature = this.temperature;
+    if (this.reasoningEffort) body.reasoning_effort = this.reasoningEffort;
     if (tools?.length) {
       body.tools = tools;
       body.tool_choice = "auto";
     }
 
-    const res = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
+    const post = () =>
+      this.fetchFn(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify(body),
+      });
+    let res = await post();
     if (!res.ok) {
-      throw new Error(`cloud ${res.status}: ${await res.text()}`);
+      const text = await res.text();
+      // reasoning models only accept the default temperature — drop it for good
+      if (res.status === 400 && "temperature" in body && /temperature/i.test(text)) {
+        this.temperature = null;
+        delete body.temperature;
+        res = await post();
+        if (!res.ok) throw new Error(`cloud ${res.status}: ${await res.text()}`);
+      } else {
+        throw new Error(`cloud ${res.status}: ${text}`);
+      }
     }
     const json = (await res.json()) as {
       choices?: Array<{ message: OAIMessage }>;

@@ -1,19 +1,38 @@
-import { config } from "../config.ts";
+import { config, type ModelTier } from "../config.ts";
 import { OllamaProvider } from "./ollama.ts";
 import { CloudProvider } from "./cloud.ts";
+import { AnthropicProvider } from "./anthropic.ts";
 import { FailoverProvider } from "./failover.ts";
 import type { ChatMessage, Provider, ToolFunctionSpec } from "./provider.ts";
 
 export type { Provider, ChatMessage, ToolFunctionSpec } from "./provider.ts";
 export { OllamaProvider } from "./ollama.ts";
 export { CloudProvider } from "./cloud.ts";
+export { AnthropicProvider } from "./anthropic.ts";
 export { FailoverProvider } from "./failover.ts";
 
-/** Strip a `cloud:` routing prefix — leaves the bare model id. */
-export const bareModel = (spec: string): string => spec.replace(/^cloud:/, "");
+const ROUTE = /^(cloud|openai|anthropic):(.+)$/;
+const EFFORT = /@(none|minimal|low|medium|high|xhigh|max)$/;
+
+/** Split a cloud spec `<route>:<model>[@effort]`. Null for a local Ollama model. */
+export function parseSpec(
+  spec: string,
+): { route: "cloud" | "openai" | "anthropic"; model: string; effort?: string } | null {
+  const m = ROUTE.exec(spec.trim());
+  if (!m) return null;
+  const effort = EFFORT.exec(m[2])?.[1];
+  return {
+    route: m[1] as "cloud" | "openai" | "anthropic",
+    model: effort ? m[2].slice(0, -(effort.length + 1)) : m[2],
+    effort,
+  };
+}
+
+/** Strip the routing prefix and any `@effort` — leaves the bare model id. */
+export const bareModel = (spec: string): string => parseSpec(spec)?.model ?? spec;
 
 const TRANSIENT =
-  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|fetch failed|socket hang up|network|\b(500|502|503|504)\b|timed out|timeout/i;
+  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|EAI_AGAIN|fetch failed|socket hang up|network|\b(500|502|503|504|529)\b|overloaded|timed out|timeout/i;
 const RATE_LIMITED = /\b429\b|rate.?limit|too many requests/i;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -65,29 +84,63 @@ export function withRetry(provider: Provider, tries = config.llmRetries): Provid
   };
 }
 
-/** Resolve one model string to a retry-wrapped base provider. A `cloud:` prefix
- *  routes through the OpenAI-compatible API (`OFFICE_CLOUD_BASE_URL` +
- *  `OFFICE_CLOUD_API_KEY`); anything else is a local Ollama model. */
-function resolveOne(model: string): Provider {
-  const cloud = /^cloud:(.+)/.exec(model);
-  if (cloud) {
-    if (!config.cloudApiKey) {
-      throw new Error(`model "${model}" needs OFFICE_CLOUD_API_KEY to be set`);
-    }
+/** Resolve one model spec to a retry-wrapped base provider:
+ *  `anthropic:<model>` → the native Messages API (OFFICE_ANTHROPIC_API_KEY),
+ *  `openai:<model>` → OpenAI (OFFICE_OPENAI_API_KEY, no temperature sent),
+ *  `cloud:<model>` → any OpenAI-compatible API (OFFICE_CLOUD_BASE_URL + _KEY),
+ *  anything else → a local Ollama model. A trailing `@effort` sets the
+ *  reasoning effort on the cloud routes. */
+function resolveOne(spec: string): Provider {
+  const s = parseSpec(spec);
+  if (!s) {
     return withRetry(
-      new CloudProvider({
-        baseUrl: config.cloudBaseUrl,
-        apiKey: config.cloudApiKey,
-        model: cloud[1],
+      new OllamaProvider({
+        host: config.ollamaHost,
+        model: spec,
+        think: config.think,
+        keepAlive: config.ollamaKeepAlive,
       }),
     );
   }
+  if (s.route === "anthropic") {
+    if (!config.anthropicApiKey) {
+      throw new Error(`model "${spec}" needs OFFICE_ANTHROPIC_API_KEY (or ANTHROPIC_API_KEY)`);
+    }
+    return withRetry(
+      new AnthropicProvider({
+        baseUrl: config.anthropicBaseUrl,
+        apiKey: config.anthropicApiKey,
+        model: s.model,
+        effort: s.effort,
+        maxTokens: config.maxOutputTokens,
+        fallbacks: config.anthropicFallbacks,
+      }),
+    );
+  }
+  if (s.route === "openai") {
+    if (!config.openaiApiKey) {
+      throw new Error(`model "${spec}" needs OFFICE_OPENAI_API_KEY (or OPENAI_API_KEY)`);
+    }
+    return withRetry(
+      new CloudProvider({
+        name: "openai",
+        baseUrl: config.openaiBaseUrl,
+        apiKey: config.openaiApiKey,
+        model: s.model,
+        temperature: null,
+        reasoningEffort: s.effort,
+      }),
+    );
+  }
+  if (!config.cloudApiKey) {
+    throw new Error(`model "${spec}" needs OFFICE_CLOUD_API_KEY to be set`);
+  }
   return withRetry(
-    new OllamaProvider({
-      host: config.ollamaHost,
-      model,
-      think: config.think,
-      keepAlive: config.ollamaKeepAlive,
+    new CloudProvider({
+      baseUrl: config.cloudBaseUrl,
+      apiKey: config.cloudApiKey,
+      model: s.model,
+      reasoningEffort: s.effort,
     }),
   );
 }
@@ -119,20 +172,27 @@ export function makeProviderPool(): (spec: string) => Provider {
   };
 }
 
-/** Which local model a role runs on: explicit OFFICE_MODEL_<ROLE> override, then
- *  the role's tier (config.modelHeavy / modelLight), then the global default. */
-export function modelForRole(roleKey: string, tier?: "heavy" | "light"): string {
+/** The model spec a tier maps to (config.modelTop / modelHeavy / modelLight). */
+export function modelForTier(tier: ModelTier): string {
+  return tier === "top"
+    ? config.modelTop
+    : tier === "heavy"
+      ? config.modelHeavy
+      : config.modelLight;
+}
+
+/** Which model a role runs on: explicit OFFICE_MODEL_<ROLE> override, then the
+ *  role's tier, then the global default. */
+export function modelForRole(roleKey: string, tier?: ModelTier): string {
   if (config.roleModels[roleKey]) return config.roleModels[roleKey];
-  if (tier === "heavy") return config.modelHeavy;
-  if (tier === "light") return config.modelLight;
-  return config.model;
+  return tier ? modelForTier(tier) : config.model;
 }
 
 /**
  * The manager's provider: the OpenAI-compatible cloud API when
  * `OFFICE_MANAGER_PROVIDER=cloud`, otherwise whatever the pool resolves for an
  * explicit `OFFICE_MODEL_MANAGER` / legacy `OFFICE_MANAGER_MODEL` (either may be
- * a `cloud:` model), else the heavy tier.
+ * a cloud spec), else the top tier (= heavy unless OFFICE_MODEL_TOP / a profile).
  */
 export function buildManagerProvider(pool: (model: string) => Provider): Provider {
   if (config.managerProvider === "cloud") {
@@ -147,5 +207,5 @@ export function buildManagerProvider(pool: (model: string) => Provider): Provide
       }),
     );
   }
-  return pool(config.roleModels.manager || config.managerModel || config.modelHeavy);
+  return pool(config.roleModels.manager || config.managerModel || config.modelTop);
 }

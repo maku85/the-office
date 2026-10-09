@@ -24,8 +24,9 @@ export interface AgentModelEvent {
   agent: AgentId;
   /** the model now serving this agent (bare id, e.g. `qwen3:8b`) */
   model: string;
-  /** why it changed from the previous one */
-  reason: "budget" | "quota" | "error";
+  /** why it changed: a failover chain moved on (budget / quota / error), or
+   *  the task runs on another tier (the manager's pick, or a rework escalation) */
+  reason: "budget" | "quota" | "error" | "tier";
 }
 
 export interface AgentStateEvent {
@@ -96,6 +97,8 @@ export interface TaskUpdateEvent {
   priority?: "low" | "normal" | "high";
   /** titles of tasks that must finish first */
   dependsOn?: string[];
+  /** model tier the manager picked for this task (unset = the role's default) */
+  tier?: "heavy" | "light";
 }
 
 export interface ReviewEvent {
@@ -218,6 +221,7 @@ export interface PlanReviewEvent {
     priority?: "low" | "normal" | "high";
     dependsOn?: string[];
     reviewedBy?: string;
+    tier?: "heavy" | "light";
   }>;
 }
 

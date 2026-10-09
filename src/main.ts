@@ -12,11 +12,13 @@ import {
   makeProviderPool,
   buildManagerProvider,
   modelForRole,
+  modelForTier,
   type Provider,
 } from "./llm/index.ts";
 import { loadMcpServers } from "./mcp/index.ts";
 import { Agent } from "./agents/agent.ts";
 import { ROLES } from "./agents/roles.ts";
+import { MANAGER_TIERS, MANAGER_VERIFY } from "./agents/prompts.ts";
 import { toolsetFor, type ToolsetDeps } from "./tools/toolsets.ts";
 import { makeRunTests } from "./tools/filesystem.ts";
 import { makeAssignTask } from "./tools/assign.ts";
@@ -46,6 +48,15 @@ async function main(): Promise<void> {
   const office = new Office(bus, memory, vcs, skills);
   const memoryTools = makeMemoryTools(memory);
   const providerPool = makeProviderPool();
+  // resolve every tier up front: a missing API key fails at boot, not mid-goal
+  try {
+    for (const spec of new Set([config.modelTop, config.modelHeavy, config.modelLight])) {
+      providerPool(spec);
+    }
+  } catch (err) {
+    console.error(`[config] ${(err as Error).message}`);
+    process.exit(1);
+  }
   const managerProvider = buildManagerProvider(providerPool);
   office.enableReflection((prompt) =>
     managerProvider.chat([{ role: "user", content: prompt }]).then((m) => m.content ?? ""),
@@ -57,8 +68,9 @@ async function main(): Promise<void> {
       : providerPool(modelForRole(roleKey, ROLES[roleKey]?.tier));
 
   console.log(
-    `models → heavy: ${config.modelHeavy}   light: ${config.modelLight}   manager: ${managerProvider.label}`,
+    `models (${config.profile}) → manager: ${managerProvider.label}   heavy: ${config.modelHeavy}   light: ${config.modelLight}`,
   );
+  console.log(`manager review: ${config.managerReview}`);
   const overrides = Object.entries(config.roleModels);
   if (overrides.length) {
     console.log(`  role overrides → ${overrides.map(([r, m]) => `${r}:${m}`).join("  ")}`);
@@ -84,6 +96,7 @@ async function main(): Promise<void> {
     hireTeam: makeHireTeam(office),
     hireAgent: makeHireAgent(office),
     dismissAgent: makeDismissAgent(office),
+    reviewTool: config.managerReview !== "off" ? makeReviewTool(office) : undefined,
   };
   const workerDeps: ToolsetDeps = {
     memoryTools,
@@ -101,7 +114,12 @@ async function main(): Promise<void> {
     const r = ROLES[roleKey];
     const provider = providerForRole(roleKey);
     const isManager = r.toolset === "manager";
+    // a pinned role (OFFICE_MODEL_<ROLE>) keeps its model; others follow the
+    // tier the manager picks per task
+    const switchable = !isManager && !config.roleModels[roleKey];
     const parts = [r.systemPrompt];
+    if (isManager && config.modelHeavy !== config.modelLight) parts.push(MANAGER_TIERS);
+    if (isManager && config.managerReview !== "off") parts.push(MANAGER_VERIFY);
     const roleSkills = skills.resolve(r.skills);
     if (roleSkills) parts.push(roleSkills);
     const idx = skills.index(isManager ? undefined : [roleKey]);
@@ -126,6 +144,8 @@ async function main(): Promise<void> {
       tools,
       writeRoots: r.writeRoots,
       maxTurns: r.maxTurns,
+      tier: r.tier,
+      providerFor: switchable ? (tier) => providerPool(modelForTier(tier)) : undefined,
     });
   }
 

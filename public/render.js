@@ -521,28 +521,104 @@
     if (line) lines.push(line);
     return lines;
   }
+  // Label scale: overlays (names, chips, bubbles) are drawn LS× larger when
+  // the scene is shown below 1:1, so they never shrink past a readable size.
+  let LS = 1;
   function bubble(ctx, x, y, text) {
     ctx.font = "11px ui-monospace, monospace";
     const lines = wrap(ctx, text, 168).slice(0, 4);
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 14;
     const h = lines.length * 14 + 10;
-    const bx = Math.max(4, Math.min(COLS * PX - w - 4, x - w / 2));
-    const by = Math.max(4, y - h);
-    R(ctx, bx, by, w, h, "#1c1f27");
+    const bx = Math.max(4, Math.min(COLS * PX - w * LS - 4, x - (w * LS) / 2));
+    const by = Math.max(4, y - h * LS);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.scale(LS, LS);
+    R(ctx, 0, 0, w, h, "#1c1f27");
     ctx.strokeStyle = "#2c313c";
-    ctx.strokeRect((bx | 0) + 0.5, (by | 0) + 0.5, w | 0, h | 0);
-    R(ctx, x - 3, by + h, 6, 5, "#1c1f27");
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w | 0, h | 0);
+    R(ctx, (x - bx) / LS - 3, h, 6, 5, "#1c1f27");
     ctx.fillStyle = INK;
     ctx.textAlign = "left";
-    lines.forEach((l, i) => ctx.fillText(l, bx + 7, by + 15 + i * 14));
+    lines.forEach((l, i) => ctx.fillText(l, 7, 15 + i * 14));
+    ctx.restore();
+  }
+  // Screen labels placed so far this frame. Agent labels are drawn in one pass
+  // after the scene and nudged off anything already placed, so two agents
+  // standing side by side don't print their names on top of each other.
+  let placed = [];
+  /** Reserve a w×h label box at (x0, y), stepping it by `dy` while it overlaps
+   *  an earlier label. Returns the y it settled on. */
+  function claim(x0, y, w, h, dy) {
+    for (let tries = 0; dy && tries < 4; tries++) {
+      const hit = placed.some(
+        (p) => x0 < p.x + p.w + 2 && x0 + w + 2 > p.x && y < p.y + p.h && y + h > p.y,
+      );
+      if (!hit) break;
+      y += dy;
+    }
+    placed.push({ x: x0, y, w, h });
+    return y;
+  }
+  /** Truncate `text` with an ellipsis to fit `maxW` in the current font. */
+  function fit(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let t = text;
+    while (t.length > 1 && ctx.measureText(`${t}…`).width > maxW) t = t.slice(0, -1);
+    return `${t.trimEnd()}…`;
+  }
+  /** run `fn` with the origin at (x, y) and the label scale applied */
+  function scaled(ctx, x, y, fn) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(LS, LS);
+    fn();
+    ctx.restore();
   }
   function tag(ctx, x, y, text, color) {
     ctx.font = "10px ui-monospace, monospace";
-    ctx.textAlign = "center";
     const w = ctx.measureText(text).width + 8;
-    R(ctx, x - w / 2, y - 10, w, 13, "rgba(13,14,18,0.66)");
-    ctx.fillStyle = color;
-    ctx.fillText(text, x, y);
+    placed.push({ x: x - (w * LS) / 2, y: y - 10 * LS, w: w * LS, h: 13 * LS });
+    scaled(ctx, x, y, () => {
+      R(ctx, -w / 2, -10, w, 13, "rgba(13,14,18,0.66)");
+      ctx.textAlign = "center";
+      ctx.fillStyle = color;
+      ctx.fillText(text, 0, 0);
+    });
+  }
+  /** name plate above an agent: a swatch of their shirt colour + their id */
+  function nameTag(ctx, x, y, text, swatch) {
+    ctx.font = "600 10px ui-monospace, monospace";
+    const w = ctx.measureText(text).width + 15;
+    y = claim(x - (w * LS) / 2, y - 10 * LS, w * LS, 14 * LS, -15 * LS) + 10 * LS;
+    scaled(ctx, x, y, () => {
+      R(ctx, -w / 2, -10, w, 14, "rgba(13,14,18,0.82)");
+      R(ctx, -w / 2 + 4, -6, 5, 6, swatch);
+      ctx.textAlign = "left";
+      ctx.fillStyle = INK;
+      ctx.fillText(text, -w / 2 + 12, 1);
+    });
+    return { y, right: x + (w * LS) / 2 };
+  }
+  /** status chip under an agent's feet: state dot + what they're doing, with
+   *  the task progress drawn as the chip's bottom edge */
+  function statusChip(ctx, x, y, text, color, progress) {
+    ctx.font = "10px ui-monospace, monospace";
+    text = fit(ctx, text, 134);
+    const w = ctx.measureText(text).width + 16;
+    y = claim(x - (w * LS) / 2, y, w * LS, 15 * LS, 16 * LS);
+    scaled(ctx, x, y, () => {
+      R(ctx, -w / 2, 0, w, 14, "rgba(13,14,18,0.82)");
+      R(ctx, -w / 2 + 4, 5, 4, 4, color);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#c6ccd6";
+      ctx.fillText(text, -w / 2 + 11, 11);
+      if (progress > 0) {
+        R(ctx, -w / 2, 13, w, 2, "#2c313c");
+        R(ctx, -w / 2, 13, w * Math.min(1, progress), 2, color);
+      }
+    });
   }
 
   const BOARD_BUCKET = {
@@ -564,12 +640,15 @@
     R(ctx, x, y, w, h, "#e9e6da"); // board
     const colW = w / 3;
     const labels = ["TO DO", "DOING", "DONE"];
-    ctx.font = "7px ui-monospace, monospace";
+    const totals = [0, 0, 0];
+    for (const t of tasks.values()) totals[BOARD_BUCKET[t.status] ?? 0]++;
+    ctx.font = "bold 7px ui-monospace, monospace";
     ctx.textAlign = "center";
     for (let i = 0; i < 3; i++) {
       if (i) R(ctx, x + i * colW, y + SCALE, 1, h - SCALE * 2, "#b6b0a0");
-      ctx.fillStyle = "#6b6552";
-      ctx.fillText(labels[i], x + i * colW + colW / 2, y + SCALE + 4);
+      ctx.fillStyle = "#5b5644";
+      const label = totals[i] ? `${labels[i]} ${totals[i]}` : labels[i];
+      ctx.fillText(label, x + i * colW + colW / 2, y + SCALE + 4);
     }
     const counts = [0, 0, 0];
     for (const t of tasks.values()) {
@@ -591,11 +670,40 @@
   /* ---------- renderer ---------- */
 
   function OfficeRenderer(canvas, onWake) {
-    canvas.width = COLS * PX;
-    canvas.height = ROWS * PX;
+    // Everything is laid out in world units (WORLD_W × WORLD_H). The backing
+    // store is `k` device pixels per world unit, so text stays crisp on HiDPI
+    // and the scene can fill whatever space the page gives it (see resize()).
+    const WORLD_W = COLS * PX,
+      WORLD_H = ROWS * PX;
+    let k = 1;
+    canvas.width = WORLD_W;
+    canvas.height = WORLD_H;
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
     const wake = typeof onWake === "function" ? onWake : () => {};
+
+    /** Fit the scene into a cssW × cssH box. When it costs little space the
+     *  scale snaps down to a multiple of 1/SCALE, so every art pixel lands on a
+     *  whole number of device pixels (no uneven pixel columns); otherwise
+     *  filling the space wins. */
+    function resize(cssW, cssH, dpr = 1) {
+      const fill = Math.min(cssW / WORLD_W, cssH / WORLD_H);
+      if (!(fill > 0)) return;
+      let s = fill * dpr;
+      const snapped = Math.floor(s * SCALE + 1e-6) / SCALE;
+      if (snapped >= 1 && snapped >= s * 0.92) s = snapped;
+      const bw = Math.round(WORLD_W * s),
+        bh = Math.round(WORLD_H * s);
+      if (bw === canvas.width && bh === canvas.height) return;
+      k = s;
+      LS = Math.max(1, Math.min(1.5, dpr / s));
+      canvas.width = bw;
+      canvas.height = bh;
+      canvas.style.width = `${bw / dpr}px`;
+      canvas.style.height = `${bh / dpr}px`;
+      ctx.imageSmoothingEnabled = false; // resizing resets context state
+      wake();
+    }
 
     let atlas = buildTileAtlas();
 
@@ -706,8 +814,8 @@
     applyMap({
       base: "/assets/pixel-agents/",
       tiles: {
-        floor0: { file: "floor_0.png", color: { h: 35, s: 32, b: 6 } },
-        floor1: { file: "floor_1.png", color: { h: 35, s: 32, b: -6 } },
+        floor0: { file: "floor_0.png", color: { h: 35, s: 30, b: 3 } },
+        floor1: { file: "floor_1.png", color: { h: 35, s: 30, b: -3 } },
         carpet: { file: "carpet_1.png", sx: 48, sy: 48, color: { h: 205, s: 26, b: -2, c: 8 } },
         chair: { file: "chair.png" },
         plant: { file: "plant.png", sy: 16 },
@@ -728,8 +836,6 @@
     }
 
     /* ---------- camera (zoom / pan / follow) ---------- */
-    const WORLD_W = canvas.width,
-      WORLD_H = canvas.height;
     const MIN_ZOOM = 1,
       MAX_ZOOM = 3.5;
     const cam = { zoom: 1, x: 0, y: 0, followId: null, drag: null };
@@ -827,7 +933,7 @@
       ctx.drawImage(atlas, s[0], s[1], s[2], s[3], dx, dy, s[2] * SCALE, s[3] * SCALE);
 
     function drawBackground(meetingLit) {
-      R(ctx, 0, 0, canvas.width, canvas.height, "#0d0e12");
+      R(ctx, 0, 0, WORLD_W, WORLD_H, "#0d0e12");
       for (let r = 0; r < ROWS; r++) {
         for (let cc = 0; cc < COLS; cc++) {
           const ch = grid[r][cc];
@@ -870,11 +976,13 @@
         // failover moved this agent to a different model — re-tint the avatar
         if (a.reskin) {
           a.reskin = false;
-          a.sheet = buildCharSheet(palForModel(a.model));
+          a.sheetPal = palForModel(a.model);
+          a.sheet = buildCharSheet(a.sheetPal);
         }
         return;
       }
-      a.sheet = buildCharSheet(palFor(id));
+      a.sheetPal = palFor(id);
+      a.sheet = buildCharSheet(a.sheetPal);
       a.col = DOOR.c;
       a.row = DOOR.r;
       a.px = cx(DOOR.c);
@@ -1048,7 +1156,7 @@
       return { sx: col * CW, sy: ROW[dir] * CH, flip: a.facing === "right" };
     }
 
-    function drawAgent(ctx, a, id, now) {
+    function drawAgent(ctx, a, now) {
       const seated =
         !a.moving &&
         !!DESKS[a.desk] &&
@@ -1084,8 +1192,6 @@
       } else {
         ctx.drawImage(a.sheet, f.sx, f.sy, CW, CH, dx, dy, w, h);
       }
-
-      overlay(ctx, a, id, now);
     }
 
     function overlay(ctx, a, id, now) {
@@ -1098,27 +1204,31 @@
         ctx.strokeStyle = "#f87171";
         ctx.lineWidth = 2;
         ctx.stroke();
-        tag(ctx, a.px, headY - 13, "needs approval", "#f87171");
       }
-      tag(ctx, a.px, headY, id, INK);
-      ctx.font = "9px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = color;
-      ctx.fillText(a.state + (a.task ? " · " + String(a.task).slice(0, 16) : ""), a.px, a.py + 8);
-
-      if (a.progress > 0 && a.state !== "done") {
-        R(ctx, a.px - 18, a.py + 12, 36, 4, "#232833");
-        R(ctx, a.px - 18, a.py + 12, 36 * Math.min(1, a.progress), 4, color);
+      const name = nameTag(ctx, a.px, headY, id, (a.sheetPal || palFor(id)).shirt);
+      if (a.state === "blocked") tag(ctx, a.px, name.y - 15, "needs approval", "#f87171");
+      // idle agents need no status line — it only adds clutter to the floor
+      if (a.state !== "idle") {
+        const what = a.task ? String(a.task).replace(/\s+/g, " ") : "";
+        statusChip(
+          ctx,
+          a.px,
+          a.py + 4,
+          what ? `${a.state} · ${what}` : a.state,
+          color,
+          a.state === "done" ? 0 : a.progress || 0,
+        );
       }
-      if (a.state === "thinking" && !a.moving && !a.badge)
-        tag(ctx, a.px + 13, headY + 2, "…", "#93c5fd");
+      // small glyphs ride on the right edge of the name plate
+      const gx = name.right + 7 * LS;
+      if (a.state === "thinking" && !a.moving && !a.badge) tag(ctx, gx, name.y + 1, "…", "#93c5fd");
 
       // persistent status badge (approval needed / waiting on the manager) —
       // stays until the event clears it, pulses so it reads as "needs you"
       if (a.badge) {
         ctx.save();
         ctx.globalAlpha = 0.6 + Math.sin(now / 240) * 0.4;
-        tag(ctx, a.px + 14, headY - 2, a.badge.glyph, a.badge.color);
+        tag(ctx, gx, name.y + 1, a.badge.glyph, a.badge.color);
         ctx.restore();
       }
 
@@ -1132,8 +1242,6 @@
         R(ctx, bx + 6 * SCALE, by + SCALE, 3 * SCALE, 1, "#8b93a3");
         if (!a.moving) tag(ctx, a.px, by - 3, `📖 ${a.librarySkill}`, "#fbbf24");
       }
-
-      if (a.bubble && now < a.bubbleUntil) bubble(ctx, a.px, headY - 6, a.bubble);
     }
 
     function deskGlowing(agents, deskId) {
@@ -1175,9 +1283,11 @@
       }
       if (cam.drag) busy = true;
       clampCam();
-      ctx.setTransform(cam.zoom, 0, 0, cam.zoom, -cam.x * cam.zoom, -cam.y * cam.zoom);
+      const kz = k * cam.zoom;
+      ctx.setTransform(kz, 0, 0, kz, -cam.x * kz, -cam.y * kz);
       ctx.imageSmoothingEnabled = false;
 
+      placed = [];
       drawBackground(meetingLit);
       drawZones(ctx, agents);
 
@@ -1318,7 +1428,7 @@
               ctx.stroke();
               ctx.restore();
             }
-            drawAgent(ctx, a, id, now);
+            drawAgent(ctx, a, now);
           },
         });
       }
@@ -1336,32 +1446,37 @@
       const anyReading = [...agents.values()].some((a) => a.libraryUntil && now < a.libraryUntil);
       tag(ctx, cx(17.5), LIBRARY_SHELVES[0].r * PX - 2, "LIBRARY", anyReading ? "#93c5fd" : DIM);
 
+      // agent labels last, nearest-to-camera first so they win the good spots
+      const labelled = [...agents].filter(([, a]) => a.px !== undefined);
+      labelled.sort(([, p], [, q]) => q.py - p.py);
+      for (const [id, a] of labelled) overlay(ctx, a, id, now);
+      for (const [, a] of labelled) {
+        if (a.bubble && now < a.bubbleUntil)
+          bubble(ctx, a.px, a.py - CH * SCALE + 4 * SCALE - 6, a.bubble);
+      }
+
       // ── back to screen space for overlays ──
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.setTransform(k, 0, 0, k, 0, 0);
 
       const g = ctx.createRadialGradient(
-        canvas.width / 2,
-        canvas.height / 2,
-        canvas.height * 0.32,
-        canvas.width / 2,
-        canvas.height / 2,
-        canvas.height * 0.78,
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_H * 0.32,
+        WORLD_W / 2,
+        WORLD_H / 2,
+        WORLD_H * 0.78,
       );
       g.addColorStop(0, "rgba(0,0,0,0)");
       g.addColorStop(1, "rgba(0,0,0,0.36)");
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
       if (cam.zoom > 1.02 || cam.followId) {
         ctx.font = "10px ui-monospace, monospace";
         ctx.textAlign = "left";
         ctx.fillStyle = "rgba(232,236,242,0.45)";
         const hint = cam.followId ? `following ${cam.followId}` : "drag to pan";
-        ctx.fillText(
-          `${cam.zoom.toFixed(1)}×  ·  ${hint}  ·  dbl-click to reset`,
-          8,
-          canvas.height - 8,
-        );
+        ctx.fillText(`${cam.zoom.toFixed(1)}×  ·  ${hint}  ·  dbl-click to reset`, 8, WORLD_H - 8);
       }
 
       return busy;
@@ -1369,6 +1484,7 @@
 
     return {
       draw,
+      resize,
       /** camera control for the host (e.g. click an agent in a panel) */
       follow: (id) => {
         cam.followId = id || null;

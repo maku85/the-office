@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { config } from "../config.ts";
+import { config, type ModelTier } from "../config.ts";
 import type { ChatMessage, Provider } from "../llm/provider.ts";
 import { toToolSpecs, type Tool, type ToolContext } from "../tools/index.ts";
 import type { Bus } from "../orchestrator/bus.ts";
@@ -22,13 +22,27 @@ export interface AgentOptions {
   writeRoots?: string[];
   /** Tool-loop budget for this agent; unset = config.maxIterations. */
   maxTurns?: number;
+  /** the tier `provider` serves (the role's default) */
+  tier?: ModelTier;
+  /** Resolves another tier's provider, so one task can run on a bigger or
+   *  smaller model than the role's default. Unset = always `provider`
+   *  (e.g. a role pinned with OFFICE_MODEL_<ROLE>). */
+  providerFor?: (tier: ModelTier) => Provider;
+}
+
+/** Per-run overrides the office passes with a task. */
+export interface RunOptions {
+  /** run on this tier instead of the role's default (the manager's pick) */
+  tier?: "heavy" | "light";
+  /** a rework / retry attempt: a light-tier run moves up to heavy */
+  escalate?: boolean;
 }
 
 /** The slice of an agent the {@link Office} depends on (so it can be faked in tests). */
 export interface AgentLike {
   id: string;
   describe(): string;
-  runTask(task: string, workspace?: string): Promise<string>;
+  runTask(task: string, workspace?: string, opts?: RunOptions): Promise<string>;
 }
 
 /**
@@ -38,9 +52,22 @@ export interface AgentLike {
  */
 export class Agent implements AgentLike {
   private readonly opts: AgentOptions;
+  /** model the UI currently shows for this agent */
+  private shownModel: string;
 
   constructor(opts: AgentOptions) {
     this.opts = opts;
+    this.shownModel = opts.provider.model;
+  }
+
+  /** The provider for one run: the requested tier (escalated a step on rework)
+   *  when this agent can switch tiers, else its own provider. */
+  private providerForRun(run: RunOptions): Provider {
+    const { providerFor, tier: own } = this.opts;
+    if (!providerFor) return this.opts.provider;
+    let tier: ModelTier | undefined = run.tier ?? own;
+    if (run.escalate && tier === "light") tier = "heavy";
+    return tier && tier !== own ? providerFor(tier) : this.opts.provider;
   }
 
   get id(): string {
@@ -73,8 +100,9 @@ export class Agent implements AgentLike {
   }
 
   /** `workspace` overrides the agent's default root (a goal worktree). */
-  async runTask(task: string, workspace?: string): Promise<string> {
+  async runTask(task: string, workspace?: string, run: RunOptions = {}): Promise<string> {
     const { id, bus, broker, tools } = this.opts;
+    const provider = this.providerForRun(run);
     const ctx: ToolContext = {
       agent: id,
       bus,
@@ -91,6 +119,10 @@ export class Agent implements AgentLike {
 
     this.emit({ type: "agent_state", agent: id, state: "thinking", task });
     this.emit({ type: "log", agent: id, level: "info", text: `task: ${task}` });
+    if (provider.model !== this.shownModel) {
+      this.shownModel = provider.model;
+      this.emit({ type: "agent_model", agent: id, model: provider.model, reason: "tier" });
+    }
 
     const startedAt = Date.now();
     let inTok = 0;
@@ -100,7 +132,7 @@ export class Agent implements AgentLike {
       this.emit({
         type: "usage",
         agent: id,
-        model: this.opts.provider.label,
+        model: provider.label,
         inputTokens: inTok,
         outputTokens: outTok,
         ms: Date.now() - startedAt,
@@ -108,12 +140,12 @@ export class Agent implements AgentLike {
       });
 
     const stepLimit = this.opts.maxTurns ?? config.maxIterations;
-    let activeModel = this.opts.provider.model;
+    let activeModel = provider.model;
     let emptyReplies = 0;
     try {
       for (let turn = 0; turn < stepLimit; turn++) {
         turnsRun = turn + 1;
-        const reply = await this.opts.provider.chat(messages, toolSpec);
+        const reply = await provider.chat(messages, toolSpec);
         if (reply.usage) {
           inTok += reply.usage.inputTokens;
           outTok += reply.usage.outputTokens;
@@ -121,19 +153,19 @@ export class Agent implements AgentLike {
         messages.push(reply);
 
         // a failover chain may have moved on to the next model mid-call
-        if (this.opts.provider.model !== activeModel) {
-          activeModel = this.opts.provider.model;
+        if (provider.model !== activeModel) {
+          activeModel = this.shownModel = provider.model;
           this.emit({
             type: "agent_model",
             agent: id,
             model: activeModel,
-            reason: this.opts.provider.lastSwitchReason ?? "error",
+            reason: provider.lastSwitchReason ?? "error",
           });
           this.emit({
             type: "log",
             agent: id,
             level: "warn",
-            text: `switched to ${activeModel} (${this.opts.provider.lastSwitchReason ?? "error"})`,
+            text: `switched to ${activeModel} (${provider.lastSwitchReason ?? "error"})`,
           });
         }
 

@@ -34,6 +34,10 @@ export interface ChatMessage {
   tool_call_id?: string;
   /** present on assistant turns when the model exposes its thinking */
   thinking?: string;
+  /** A provider's own reply blocks, echoed back verbatim on the next call to the
+   *  same provider (Anthropic needs its thinking / fallback blocks returned
+   *  unchanged). Other providers ignore it. */
+  raw?: { provider: string; content: unknown };
   /** token counts for this one exchange, when the provider reports them */
   usage?: { inputTokens: number; outputTokens: number };
 }

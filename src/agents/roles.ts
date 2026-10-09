@@ -1,4 +1,5 @@
 import type { Toolset } from "../tools/toolsets.ts";
+import type { ModelTier } from "../config.ts";
 import {
   MANAGER_SYSTEM,
   DEVELOPER_SYSTEM,
@@ -20,9 +21,10 @@ export interface RoleDef {
   writeRoots: string[];
   /** skills always folded into this role's brief (if present in the skills dir) */
   skills?: string[];
-  /** which local model tier this role runs on (config.modelHeavy / modelLight).
-   *  "heavy" for planning / code / review, "light" for spec / design / prose. */
-  tier?: "heavy" | "light";
+  /** which model tier this role runs on by default (config.modelTop / modelHeavy
+   *  / modelLight): "top" for the manager, "heavy" for code / review, "light" for
+   *  spec / design / prose. The manager can override heavy / light per task. */
+  tier?: ModelTier;
   /** tool-loop budget for this role; unset = config.maxIterations. Code roles
    *  that write → test → fix need more turns than prose roles. */
   maxTurns?: number;
@@ -40,7 +42,7 @@ export const ROLES: Record<string, RoleDef> = {
     systemPrompt: MANAGER_SYSTEM,
     toolset: "manager",
     writeRoots: [],
-    tier: "heavy",
+    tier: "top",
   },
   analyst: {
     role: "analyst",

@@ -34,6 +34,14 @@ export function makeAssignTask(office: Office): Tool {
           enum: ["low", "normal", "high"],
           description: "execution order within the goal (default normal)",
         },
+        modelTier: {
+          type: "string",
+          enum: ["light", "heavy"],
+          description:
+            "which model the worker uses: light = small, fast, cheap (specs, docs, notes, simple " +
+            "edits); heavy = stronger (code, debugging, multi-file or tricky work). Default: the " +
+            "role's usual tier",
+        },
         dependsOn: {
           type: "array",
           items: { type: "string" },
@@ -67,16 +75,30 @@ export function makeAssignTask(office: Office): Tool {
         .trim()
         .toLowerCase();
       const priority = p === "low" || p === "high" ? (p as "low" | "high") : undefined;
+      const t = String(args.modelTier ?? "")
+        .trim()
+        .toLowerCase();
+      const tier = t === "light" || t === "heavy" ? (t as "light" | "heavy") : undefined;
       const dependsOn = Array.isArray(args.dependsOn)
         ? args.dependsOn.map((d) => String(d).trim()).filter(Boolean)
         : undefined;
 
-      office.enqueue({ title, details, assignee: to, reviewedBy, skills, priority, dependsOn });
+      office.enqueue({
+        title,
+        details,
+        assignee: to,
+        reviewedBy,
+        skills,
+        priority,
+        dependsOn,
+        tier,
+      });
       // the manager pins a card on the board; no hand-off conversation
       ctx.bus.emit({ type: "board", task: title, by: ctx.agent, phase: "post" });
-      return reviewedBy
-        ? `assigned "${title}" to ${to} (reviewed by ${reviewedBy})`
-        : `assigned "${title}" to ${to}`;
+      const notes = [reviewedBy && `reviewed by ${reviewedBy}`, tier && `${tier} model`].filter(
+        Boolean,
+      );
+      return `assigned "${title}" to ${to}${notes.length ? ` (${notes.join(", ")})` : ""}`;
     },
   };
 }

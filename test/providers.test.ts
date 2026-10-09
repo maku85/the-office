@@ -4,7 +4,9 @@ import {
   makeProviderPool,
   buildManagerProvider,
   modelForRole,
+  modelForTier,
   bareModel,
+  parseSpec,
 } from "../src/llm/index.ts";
 import { FailoverProvider } from "../src/llm/failover.ts";
 import { config } from "../src/config.ts";
@@ -80,4 +82,64 @@ test("by default the manager shares the workers' local provider", () => {
   const manager = buildManagerProvider(local);
   assert.equal(manager.label, `ollama:${config.model}`);
   assert.equal(manager, local(config.model), "same instance as the default worker provider");
+});
+
+test("parseSpec / bareModel: route prefix and @effort suffix, local names untouched", () => {
+  assert.deepEqual(parseSpec("anthropic:claude-opus-5-5@high"), {
+    route: "anthropic",
+    model: "claude-opus-5-5",
+    effort: "high",
+  });
+  assert.deepEqual(parseSpec("openai:gpt-5.6-luna"), {
+    route: "openai",
+    model: "gpt-5.6-luna",
+    effort: undefined,
+  });
+  assert.equal(parseSpec("qwen3:8b"), null, "an Ollama tag is not a route");
+  assert.equal(bareModel("openai:gpt-5.6-sol@xhigh"), "gpt-5.6-sol");
+  assert.equal(bareModel("qwen3:8b"), "qwen3:8b");
+});
+
+test("anthropic: and openai: specs route to their own providers and keys", () => {
+  const pool = makeProviderPool();
+  const prev = { a: config.anthropicApiKey, o: config.openaiApiKey };
+  config.anthropicApiKey = "sk-ant";
+  config.openaiApiKey = "sk-oai";
+  try {
+    assert.equal(pool("anthropic:claude-sonnet-5-5").label, "anthropic:claude-sonnet-5-5");
+    const sol = pool("openai:gpt-5.6-sol@high");
+    assert.equal(sol.label, "openai:gpt-5.6-sol");
+    assert.equal(sol.model, "gpt-5.6-sol");
+  } finally {
+    config.anthropicApiKey = prev.a;
+    config.openaiApiKey = prev.o;
+  }
+});
+
+test("anthropic: / openai: without their API key fail loudly", () => {
+  const pool = makeProviderPool();
+  const prev = { a: config.anthropicApiKey, o: config.openaiApiKey };
+  config.anthropicApiKey = "";
+  config.openaiApiKey = "";
+  try {
+    assert.throws(() => pool("anthropic:claude-opus-5-5"), /OFFICE_ANTHROPIC_API_KEY/);
+    assert.throws(() => pool("openai:gpt-5.6-sol"), /OFFICE_OPENAI_API_KEY/);
+  } finally {
+    config.anthropicApiKey = prev.a;
+    config.openaiApiKey = prev.o;
+  }
+});
+
+test("the manager runs on the top tier; modelForTier maps all three", () => {
+  const prev = config.modelTop;
+  config.modelTop = "big-model";
+  try {
+    assert.equal(modelForTier("top"), "big-model");
+    assert.equal(modelForTier("heavy"), config.modelHeavy);
+    assert.equal(modelForTier("light"), config.modelLight);
+    assert.equal(modelForRole("manager", "top"), "big-model");
+    assert.equal(buildManagerProvider(makeProviderPool()).label, "ollama:big-model");
+  } finally {
+    config.modelTop = prev;
+  }
 });

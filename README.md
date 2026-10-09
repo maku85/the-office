@@ -232,6 +232,46 @@ local; `OFFICE_MANAGER_PROVIDER=cloud` is the older manager-only switch.
 Providers are cached per model string, so roles on the same model share one.
 Unset = every role on `OFFICE_MODEL`. Embeddings stay local.
 
+**Cloud profiles: a big manager, smaller workers** — `OFFICE_PROFILE=anthropic`
+or `openai` fills three tiers in one line: `top` runs the manager (plans,
+delegates, verifies), `heavy` / `light` the workers.
+
+| profile | top (manager) | heavy | light | key |
+|---|---|---|---|---|
+| `anthropic` | `claude-opus-5-5` | `claude-sonnet-5-5` | `claude-haiku-5-5` | `OFFICE_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY`) |
+| `openai` | `gpt-5.6-sol` | `gpt-5.6-terra` | `gpt-5.6-luna` | `OFFICE_OPENAI_API_KEY` (or `OPENAI_API_KEY`) |
+
+Model specs take a route prefix — `anthropic:<id>` (native Messages API:
+prompt caching, adaptive thinking echoed back across turns, server-side refusal
+fallback on Opus / Sonnet), `openai:<id>` (no temperature sent — reasoning
+models reject it), `cloud:<id>` (any OpenAI-compatible endpoint), or none (local
+Ollama) — and an optional `@effort` suffix (`anthropic:claude-opus-5-5@high`,
+`openai:gpt-5.6-terra@low`). `OFFICE_MODEL_TOP` / `_HEAVY` / `_LIGHT` override a
+profile's tier, so mixing works too (`OFFICE_PROFILE=anthropic
+OFFICE_MODEL_LIGHT=qwen3:4b` keeps the cheap work local). Every tier is resolved
+at boot: a missing key stops the office before the first goal.
+
+The manager picks the worker model **per task** — `assign_task`'s `modelTier`
+(`light` for specs / docs / simple edits, `heavy` for code and debugging); unset =
+the role's usual tier. A rework or retry of a light task runs on heavy
+(`OFFICE_ESCALATE=0` to disable). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
+its model. The UI shows the tier on each task and re-tints the avatar on a switch.
+
+**Manager verification** (`OFFICE_MANAGER_REVIEW`, default `all` with a cloud
+profile, `off` locally) — on its own top-tier model, the manager gets read-only
+file tools + `submit_review` and:
+- `tasks`: checks every finished task after the deterministic gates and any peer
+  review; `request_changes` sends it back to the worker (bounded by
+  `OFFICE_MAX_REVISIONS`). Replaces the one-line check-in.
+- `final`: an acceptance review of the whole goal before it merges. A rejection
+  makes the manager assign targeted fix-up tasks (up to
+  `OFFICE_FINAL_REVIEW_ROUNDS`, default 1); still rejected after that, the goal
+  fails and its branch is kept unmerged.
+- `all`: both. A manager that errors or never submits counts as approve.
+
+Memory embeddings stay on local Ollama (`nomic-embed-text`) in every profile;
+without Ollama, recall degrades to "most recent".
+
 **Failover chains** — any model value can be a `|`-separated chain,
 `OFFICE_MODEL_DEVELOPER=cloud:gemini-2.5-flash|cloud:openai/gpt-oss-120b|qwen3:8b`.
 The pool builds a `FailoverProvider` that stays on the first link until it hits a
@@ -347,14 +387,23 @@ built-in demo goal on boot).
 |-----|---------|---------|
 | `OFFICE_PORT` | `4317` | UI port |
 | `OFFICE_MODEL` | `qwen3:8b` | local model for any role without a tier / override |
-| `OFFICE_MODEL_HEAVY` / `_LIGHT` | *(= `OFFICE_MODEL`)* | model per role tier — heavy = manager/developer/qa/devops, light = analyst/designer/writer/researcher |
+| `OFFICE_PROFILE` | `local` | `anthropic` / `openai` — preset models for the three tiers (see *Cloud profiles*) and manager verification on |
+| `OFFICE_MODEL_TOP` | *(= heavy tier)* | the manager's tier |
+| `OFFICE_MODEL_HEAVY` / `_LIGHT` | *(= `OFFICE_MODEL`)* | model per worker tier — heavy = developer/qa/devops, light = analyst/designer/writer/researcher; the manager can pick either per task |
 | `OFFICE_MODEL_<ROLE>` | — | pin one role, e.g. `OFFICE_MODEL_DEVELOPER=qwen3:14b`, or `cloud:<model>` for that role; a `\|`-separated value is a failover chain |
 | `OFFICE_MODEL_BUDGET` | — | per-model token caps, `id=tokens,id=tokens` — a chain moves past a model once it crosses its cap (resets on restart) |
 | `OFFICE_EMBED_MODEL` | `nomic-embed-text` | model for memory embeddings (always local) |
 | `OFFICE_MANAGER_PROVIDER` | `local` | `cloud` to run the manager on the OpenAI-compatible cloud API |
-| `OFFICE_MANAGER_MODEL` | *(= heavy tier)* | manager's model (local name, or the cloud model id) |
+| `OFFICE_MANAGER_MODEL` | *(= top tier)* | manager's model (local name, or the cloud model id) |
 | `OFFICE_CLOUD_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API endpoint for `OFFICE_MANAGER_PROVIDER=cloud` and any `cloud:` model (OpenAI, Groq, Gemini compat, OpenRouter…) |
 | `OFFICE_CLOUD_API_KEY` | — | required for `OFFICE_MANAGER_PROVIDER=cloud` or any `cloud:` model |
+| `OFFICE_ANTHROPIC_API_KEY` / `_BASE_URL` | `$ANTHROPIC_API_KEY` / `https://api.anthropic.com/v1` | for `anthropic:` models |
+| `OFFICE_ANTHROPIC_FALLBACKS` | `1` | `0` to skip Anthropic's server-side refusal fallback on Opus / Sonnet |
+| `OFFICE_OPENAI_API_KEY` / `_BASE_URL` | `$OPENAI_API_KEY` / `https://api.openai.com/v1` | for `openai:` models |
+| `OFFICE_MAX_OUTPUT_TOKENS` | `16000` | max tokens per cloud reply |
+| `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
+| `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
+| `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |
 | `OFFICE_THINK` | `0` | `1` to keep model thinking traces |
 | `OFFICE_WORKSPACE` | `./workspace` | the "company" filesystem; agents are confined here |
 | `OFFICE_MEMORY_DB` | `<workspace>/.office/memory.db` | SQLite memory file |
@@ -407,6 +456,7 @@ src/
   llm/provider.ts         provider-neutral chat interface + message shapes
   llm/ollama.ts           OllamaProvider (native /api/chat) + embeddings
   llm/cloud.ts            CloudProvider (any OpenAI-compatible /chat/completions API)
+  llm/anthropic.ts        AnthropicProvider (native Messages API)
   llm/failover.ts         FailoverProvider: model chain, quota/budget switchover
   llm/index.ts            provider pool + withRetry: which model each role uses
   mcp/client.ts           minimal stdio JSON-RPC MCP client

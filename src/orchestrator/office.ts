@@ -24,6 +24,9 @@ import {
   parseLessons,
   managerAnswerPrompt,
   checkInPrompt,
+  managerTaskReviewPrompt,
+  finalReviewPrompt,
+  fixPlanPrompt,
 } from "../agents/prompts.ts";
 import { config } from "../config.ts";
 
@@ -42,6 +45,8 @@ export interface Task {
   priority?: TaskPriority;
   /** titles of sibling tasks that must be `done` before this one runs */
   dependsOn?: string[];
+  /** model tier the manager picked (unset = the role's default) */
+  tier?: "heavy" | "light";
   /** rework cycles done so far */
   revisions: number;
   status: TaskStatus;
@@ -284,6 +289,7 @@ export class Office {
         priority: t.priority,
         dependsOn: t.dependsOn,
         reviewedBy: t.reviewedBy,
+        tier: t.tier,
       })),
     });
     return new Promise((resolve) => {
@@ -435,6 +441,7 @@ export class Office {
     skills?: string[];
     priority?: TaskPriority;
     dependsOn?: string[];
+    tier?: "heavy" | "light";
   }): Task {
     // tasks can only be added while the manager is planning
     if (!this.acceptingTasks) {
@@ -470,6 +477,7 @@ export class Office {
       existing.skills = input.skills;
       existing.priority = priority;
       existing.dependsOn = dependsOn;
+      existing.tier = input.tier;
       this.emitTask(existing);
       return existing;
     }
@@ -484,6 +492,7 @@ export class Office {
       skills: input.skills,
       priority,
       dependsOn,
+      tier: input.tier,
       revisions: 0,
     };
     this.queue.push(task);
@@ -517,7 +526,7 @@ export class Office {
 
   /** A short manager check-in after a task — the manager just glances at the board. */
   private async checkIn(task: Task): Promise<void> {
-    if (!this.manager || !config.checkIns) return;
+    if (!this.manager || !config.checkIns || this.managerReviewsTasks) return;
     this.bus.emit({ type: "board", task: task.title, by: this.manager.id, phase: "check" });
     const note = (await this.manager.runTask(checkInPrompt(task))).trim();
     this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
@@ -536,7 +545,42 @@ export class Office {
       result: task.result?.slice(0, 300),
       priority: task.priority,
       dependsOn: task.dependsOn,
+      tier: task.tier,
     });
+  }
+
+  /** The manager verifies each finished task (`OFFICE_MANAGER_REVIEW` tasks / all). */
+  private get managerReviewsTasks(): boolean {
+    return config.managerReview === "tasks" || config.managerReview === "all";
+  }
+
+  /** The manager signs off the whole goal before it merges (final / all). */
+  private get managerReviewsGoal(): boolean {
+    return config.managerReview === "final" || config.managerReview === "all";
+  }
+
+  /** One manager review turn (`prompt` must ask for submit_review). A manager
+   *  that errors or never submits counts as approve — verification must not
+   *  wedge the office. */
+  private async managerVerdict(prompt: string, tree: string): Promise<ReviewVerdict> {
+    if (!this.manager) return { verdict: "approve" };
+    this.pendingReview = null;
+    try {
+      await this.awaitCapacity([this.manager.id]);
+      await this.manager.runTask(prompt, tree);
+    } catch (err) {
+      this.bus.emit({
+        type: "log",
+        level: "warn",
+        text: `manager review skipped: ${(err as Error).message.slice(0, 160)}`,
+      });
+      return { verdict: "approve" };
+    } finally {
+      this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
+    }
+    const result = this.pendingReview ?? { verdict: "approve" as const };
+    this.pendingReview = null;
+    return result;
   }
 
   /** Run a task through the worker, then (if it has a reviewer) a bounded
@@ -576,7 +620,10 @@ export class Office {
           : retryNote
             ? retryPrompt(base, retryNote)
             : base;
-        task.result = await worker.runTask(prompt, tree);
+        task.result = await worker.runTask(prompt, tree, {
+          tier: task.tier,
+          escalate: config.escalate && (task.revisions > 0 || !!retryNote),
+        });
         retryNote = undefined; // the turn completed
       } catch (err) {
         const msg = String((err as Error).message);
@@ -634,30 +681,36 @@ export class Office {
         continue;
       }
 
-      const reviewer = task.reviewedBy ? this.workers.get(task.reviewedBy) : undefined;
-      if (!reviewer || task.revisions >= config.maxRevisions) break;
+      // past the rework budget, what we have is what ships
+      if (task.revisions >= config.maxRevisions) break;
 
-      task.status = "reviewing";
-      this.emitTask(task);
-      this.bus.emit({
-        type: "meeting",
-        participants: [task.assignee, task.reviewedBy!],
-        topic: `review: ${task.title}`,
-      });
-      const {
-        verdict,
-        feedback: fb,
-        suggestions,
-      } = await this.runReview(reviewer, task, goalText, tree, goalId);
-      this.bus.emit({
-        type: "review",
-        task: task.title,
-        by: task.reviewedBy!,
-        verdict,
-        feedback: fb,
-        suggestions,
-      });
-      if (verdict === "approve") {
+      const reviewer = task.reviewedBy ? this.workers.get(task.reviewedBy) : undefined;
+      if (reviewer) {
+        task.status = "reviewing";
+        this.emitTask(task);
+        this.bus.emit({
+          type: "meeting",
+          participants: [task.assignee, task.reviewedBy!],
+          topic: `review: ${task.title}`,
+        });
+        const {
+          verdict,
+          feedback: fb,
+          suggestions,
+        } = await this.runReview(reviewer, task, goalText, tree, goalId);
+        this.bus.emit({
+          type: "review",
+          task: task.title,
+          by: task.reviewedBy!,
+          verdict,
+          feedback: fb,
+          suggestions,
+        });
+        if (verdict !== "approve") {
+          task.revisions++;
+          feedback = fb || "Improve the work to fully meet the task.";
+          continue;
+        }
         if (suggestions) {
           this.bus.emit({
             type: "log",
@@ -666,11 +719,34 @@ export class Office {
             text: `approved "${task.title}" with non-blocking suggestions: ${suggestions.replace(/\s+/g, " ").slice(0, 200)}`,
           });
         }
-        break;
       }
 
-      task.revisions++;
-      feedback = fb || "Improve the work to fully meet the task.";
+      // the manager's own checkpoint, on the top-tier model
+      if (this.manager && this.managerReviewsTasks) {
+        task.status = "reviewing";
+        this.emitTask(task);
+        this.bus.emit({
+          type: "meeting",
+          participants: [task.assignee, this.manager.id],
+          topic: `checkpoint: ${task.title}`,
+        });
+        const project = await this.projectContext(tree, goalId);
+        const v = await this.managerVerdict(managerTaskReviewPrompt(task, goalText, project), tree);
+        this.bus.emit({
+          type: "review",
+          task: task.title,
+          by: this.manager.id,
+          verdict: v.verdict,
+          feedback: v.feedback,
+          suggestions: v.suggestions,
+        });
+        if (v.verdict !== "approve") {
+          task.revisions++;
+          feedback = v.feedback || "The manager sent this back: make it fully meet the task.";
+          continue;
+        }
+      }
+      break;
     }
 
     task.status = "done";
@@ -871,6 +947,109 @@ export class Office {
     return parts.join("\n\n");
   }
 
+  /** Run `tasks` one at a time — highest priority first, respecting dependsOn
+   *  (`finished` carries succeeded titles across fix-up rounds). Returns the
+   *  number of tasks that failed. */
+  private async executeTasks(
+    tasks: Task[],
+    finished: Set<string>,
+    goal: Goal,
+    tree: string,
+  ): Promise<number> {
+    let failures = 0;
+    const pending = [...tasks];
+    const depsMet = (t: Task) => (t.dependsOn ?? []).every((d) => finished.has(d.toLowerCase()));
+
+    while (pending.length) {
+      const ready = pending.filter(depsMet);
+      let task: Task;
+      if (ready.length) {
+        // best priority; ties keep queue order (filter + reduce are stable)
+        task = ready.reduce((best, t) =>
+          PRIORITY_RANK[t.priority ?? "normal"] < PRIORITY_RANK[best.priority ?? "normal"]
+            ? t
+            : best,
+        );
+      } else {
+        // an unmet / missing / circular dependency — don't stall the goal
+        task = pending[0];
+        this.bus.emit({
+          type: "log",
+          level: "warn",
+          text: `"${task.title}" has unmet dependencies (${(task.dependsOn ?? []).join(", ")}) — running it anyway`,
+        });
+      }
+      pending.splice(pending.indexOf(task), 1);
+
+      const ok = await this.runOneTask(task, goal.id, goal.text, tree);
+      if (ok) finished.add(task.title.toLowerCase());
+      else failures++;
+      await this.checkIn(task);
+    }
+    return failures;
+  }
+
+  /** The manager's final acceptance review, with up to `finalReviewRounds`
+   *  fix-up rounds on rejection. Returns the failure count it ends with:
+   *  0 = accepted, >0 = fix tasks failed or the result is still rejected. */
+  private async acceptGoal(goal: Goal, tree: string, finished: Set<string>): Promise<number> {
+    const manager = this.manager!;
+    for (let round = 1; ; round++) {
+      this.bus.emit({ type: "board", task: "final review", by: manager.id, phase: "check" });
+      const project = await this.projectContext(tree, goal.id);
+      const v = await this.managerVerdict(
+        finalReviewPrompt(goal.text, this.queue, project, round),
+        tree,
+      );
+      this.bus.emit({
+        type: "review",
+        task: "final review",
+        by: manager.id,
+        verdict: v.verdict,
+        feedback: v.feedback,
+        suggestions: v.suggestions,
+      });
+      if (v.verdict === "approve") return 0;
+
+      const findings = v.feedback || "the result does not meet the goal yet";
+      if (round > config.finalReviewRounds) {
+        this.bus.emit({
+          type: "log",
+          agent: manager.id,
+          level: "error",
+          text: `final review still rejects the result after ${round - 1} fix-up round(s) — not delivering`,
+        });
+        return 1;
+      }
+
+      this.bus.emit({
+        type: "log",
+        agent: manager.id,
+        level: "warn",
+        text: `final review: changes needed — planning fix-up round ${round}`,
+      });
+      const before = this.queue.length;
+      this.acceptingTasks = true;
+      try {
+        await manager.runTask(fixPlanPrompt(goal.text, findings, this.teamDirectory()));
+      } finally {
+        this.acceptingTasks = false;
+        this.bus.emit({ type: "agent_state", agent: manager.id, state: "idle" });
+      }
+      const fixes = this.queue.slice(before);
+      if (!fixes.length) {
+        this.bus.emit({
+          type: "log",
+          level: "warn",
+          text: "final review rejected the result but no fix-up tasks were assigned",
+        });
+        return 1;
+      }
+      const failed = await this.executeTasks(fixes, finished, goal, tree);
+      if (failed) return failed;
+    }
+  }
+
   /** Run one goal: plan → execute tasks → review → merge. Returns false if
    *  the manager assigned nothing or any task failed. */
   private async runGoal(goal: Goal): Promise<boolean> {
@@ -968,36 +1147,13 @@ export class Office {
       }
 
       // 2. execute, sequentially — highest priority first, respecting dependsOn
-      let failures = 0;
-      const pending = [...this.queue];
       const finished = new Set<string>(); // lowercased titles of tasks that succeeded
-      const depsMet = (t: Task) => (t.dependsOn ?? []).every((d) => finished.has(d.toLowerCase()));
+      let failures = await this.executeTasks([...this.queue], finished, goal, tree);
 
-      while (pending.length) {
-        const ready = pending.filter(depsMet);
-        let task: Task;
-        if (ready.length) {
-          // best priority; ties keep queue order (filter + reduce are stable)
-          task = ready.reduce((best, t) =>
-            PRIORITY_RANK[t.priority ?? "normal"] < PRIORITY_RANK[best.priority ?? "normal"]
-              ? t
-              : best,
-          );
-        } else {
-          // an unmet / missing / circular dependency — don't stall the goal
-          task = pending[0];
-          this.bus.emit({
-            type: "log",
-            level: "warn",
-            text: `"${task.title}" has unmet dependencies (${(task.dependsOn ?? []).join(", ")}) — running it anyway`,
-          });
-        }
-        pending.splice(pending.indexOf(task), 1);
-
-        const ok = await this.runOneTask(task, goal.id, goal.text, tree);
-        if (ok) finished.add(task.title.toLowerCase());
-        else failures++;
-        await this.checkIn(task);
+      // 2b. the manager's acceptance check before delivery; a rejection buys
+      //     bounded fix-up rounds, still rejected after those = the goal fails
+      if (failures === 0 && this.managerReviewsGoal) {
+        failures = await this.acceptGoal(goal, tree, finished);
       }
 
       // 3. review
