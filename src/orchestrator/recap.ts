@@ -221,5 +221,16 @@ export function formatRecap(r: GoalRecapEvent): string {
     ),
     "",
   );
+  const failed = r.tasks.filter((x) => x.error);
+  if (failed.length) {
+    lines.push(
+      "## Why tasks failed",
+      "",
+      ...failed.map(
+        (x) => `- **${x.title}** (${x.assignee}): ${x.error!.replace(/\s+/g, " ").trim()}`,
+      ),
+      "",
+    );
+  }
   return lines.join("\n");
 }

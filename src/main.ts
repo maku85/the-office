@@ -16,6 +16,7 @@ import {
   type Provider,
 } from "./llm/index.ts";
 import { loadMcpServers } from "./mcp/index.ts";
+import { preflight } from "./llm/preflight.ts";
 import { Agent } from "./agents/agent.ts";
 import { ROLES } from "./agents/roles.ts";
 import { MANAGER_TIERS, MANAGER_VERIFY } from "./agents/prompts.ts";
@@ -72,6 +73,21 @@ async function main(): Promise<void> {
     `models (${config.profile}) → manager: ${managerProvider.label}   heavy: ${config.modelHeavy}   light: ${config.modelLight}`,
   );
   console.log(`manager review: ${config.managerReview}`);
+  const roleSpecs = Object.fromEntries(
+    Object.entries(config.roleModels).map(([role, spec]) => [
+      `OFFICE_MODEL_${role.toUpperCase()}`,
+      spec,
+    ]),
+  );
+  for (const w of await preflight({
+    "manager (top)": config.roleModels.manager || config.managerModel || config.modelTop,
+    heavy: config.modelHeavy,
+    light: config.modelLight,
+    ...roleSpecs,
+  })) {
+    console.warn(`[config] ⚠ ${w}`);
+    bus.emit({ type: "log", level: "warn", text: `config: ${w}` });
+  }
   const overrides = Object.entries(config.roleModels);
   if (overrides.length) {
     console.log(`  role overrides → ${overrides.map(([r, m]) => `${r}:${m}`).join("  ")}`);

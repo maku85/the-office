@@ -240,6 +240,8 @@ export interface GoalRecapEvent {
     status: TaskStatus;
     revisions: number;
     tier?: "heavy" | "light";
+    /** why it failed (the task's last error / gate report), failed tasks only */
+    error?: string;
   }>;
   reviews: { approved: number; changesRequested: number };
   /** Claude subscription utilization (0..1) before → after, for Claude Code runs */

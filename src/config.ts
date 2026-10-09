@@ -33,6 +33,18 @@ if (PROFILE !== "local" && !PROFILES[PROFILE]) {
 }
 const preset = PROFILES[PROFILE];
 
+/** Tiers whose OFFICE_MODEL_<TIER> overrides the profile's preset — easy to
+ *  leave behind from an older setup, so main.ts warns about each at boot. */
+const tierOverrides: Array<{ tier: ModelTier; env: string; value: string; preset: string }> = [];
+if (preset) {
+  for (const tier of ["top", "heavy", "light"] as const) {
+    const env = `OFFICE_MODEL_${tier.toUpperCase()}`;
+    const value = process.env[env];
+    if (value && value !== preset[tier])
+      tierOverrides.push({ tier, env, value, preset: preset[tier] });
+  }
+}
+
 const MANAGER_REVIEW = new Set(["off", "tasks", "final", "all"]);
 const managerReviewEnv = (process.env.OFFICE_MANAGER_REVIEW ?? "").trim().toLowerCase();
 
@@ -73,6 +85,8 @@ export const config = {
   /** `local` (default), `anthropic` or `openai` — fills the three tiers below
    *  from {@link PROFILES} and turns manager verification on. */
   profile: preset ? PROFILE : "local",
+  /** OFFICE_MODEL_TOP / _HEAVY / _LIGHT values that override the profile */
+  tierOverrides,
   /** Model tiers. Each role carries a `tier`; this maps it to a model spec. The
    *  manager may also pick `heavy` / `light` per task. Without a profile all
    *  default to `model`, so nothing changes until you set them. Typical 18 GB

@@ -45,7 +45,13 @@ test("collector tallies agents, models, reviews and the quota delta", () => {
     commit: "abc123",
     tasks: [
       { title: "build", assignee: "dev", status: "done", revisions: 1, tier: "heavy" },
-      { title: "docs", assignee: "dev", status: "failed", revisions: 2 },
+      {
+        title: "docs",
+        assignee: "dev",
+        status: "failed",
+        revisions: 2,
+        error: "ollama: fetch failed",
+      },
     ],
     roleOf: (id) => (id === "carol" ? "manager" : "developer"),
   });
@@ -79,6 +85,7 @@ test("collector tallies agents, models, reviews and the quota delta", () => {
     /\| dev \| developer \| anthropic:claude-sonnet-5-5, anthropic:claude-haiku-5-5 \|/,
   );
   assert.match(md, /\| docs \| dev \| default \| failed \| 2 \|/);
+  assert.match(md, /## Why tasks failed\n\n- \*\*docs\*\* \(dev\): ollama: fetch failed/);
 });
 
 test("no prices → no cost; a subscription-only goal says so", () => {

@@ -1285,6 +1285,7 @@ export class Office {
           status: t.status,
           revisions: t.revisions,
           tier: t.tier,
+          ...(t.status === "failed" && t.result ? { error: t.result.slice(0, 400) } : {}),
         })),
         roleOf: (id) => this.roles.get(id) ?? "",
       });

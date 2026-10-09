@@ -398,7 +398,12 @@ function showRecap(goalId) {
     recapTable(
       [["task"], ["assignee"], ["model tier"], ["status"], ["reworks", 1]],
       r.tasks.map((x) => [
-        [x.title, "wrap"],
+        [
+          x.error
+            ? [x.title, el("div", { className: "sub" }, `✗ ${short(x.error, 220)}`)]
+            : x.title,
+          "wrap",
+        ],
         [x.assignee],
         [x.tier || "default", "sub"],
         [x.status, x.status],
