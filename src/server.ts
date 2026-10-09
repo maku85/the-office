@@ -7,6 +7,7 @@ import type { Bus } from "./orchestrator/bus.ts";
 import type { PermissionBroker } from "./orchestrator/permissions.ts";
 import type { AuditLog } from "./orchestrator/audit.ts";
 import type { ClientMessage } from "./shared/events.ts";
+import { mcpBridge } from "./mcp/bridge.ts";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
@@ -33,6 +34,56 @@ const MIME: Record<string, string> = {
  * browser over WebSocket. Browser → server messages are approvals and
  * free-text commands.
  */
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/** POST /mcp/<token> — JSON-RPC to the {@link mcpBridge}. Loopback only; the
+ *  token (one per agent run) picks the agent whose tools are exposed. */
+function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, token: string): void {
+  if (!LOOPBACK.has(req.socket.remoteAddress ?? "") || !mcpBridge.has(token)) {
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("not found");
+    return;
+  }
+  if (req.method === "DELETE") {
+    res.writeHead(200);
+    res.end();
+    return;
+  }
+  if (req.method !== "POST") {
+    // no server-initiated stream: replies always come back on the POST
+    res.writeHead(405, { allow: "POST, DELETE" });
+    res.end();
+    return;
+  }
+  let raw = "";
+  req.setEncoding("utf8");
+  req.on("data", (chunk) => (raw += chunk));
+  req.on("end", async () => {
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "parse error" },
+        }),
+      );
+      return;
+    }
+    const reply = await mcpBridge.handle(token, body);
+    if (reply === null) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(reply));
+  });
+}
+
 export function startServer(
   port: number,
   bus: Bus,
@@ -44,6 +95,12 @@ export function startServer(
 ): http.Server {
   const server = http.createServer((req, res) => {
     const urlPath = (req.url ?? "/").split("?")[0];
+
+    // MCP bridge: an agent driven by Claude Code calls its office tools here
+    if (urlPath.startsWith("/mcp/")) {
+      handleMcp(req, res, urlPath.slice(5));
+      return;
+    }
 
     // JSON export of the audit log: /audit?kind=goal&limit=50
     if (urlPath === "/audit") {

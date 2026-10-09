@@ -175,6 +175,16 @@ export interface UsageEvent {
   turns: number;
 }
 
+/** Subscription quota as Claude Code last reported it (utilization 0..1,
+ *  resetsAt in unix seconds). */
+export interface QuotaEvent {
+  type: "quota";
+  source: "claude-code";
+  status: string;
+  fiveHour?: { utilization: number; resetsAt: number };
+  sevenDay?: { utilization: number; resetsAt: number };
+}
+
 /** One model turn of an agent — what the agent card shows live. */
 export interface AgentTurnEvent {
   type: "agent_turn";
@@ -283,6 +293,7 @@ export type OfficeEvent =
   | GoalUpdateEvent
   | UsageEvent
   | AgentTurnEvent
+  | QuotaEvent
   | AgentDismissedEvent
   | SystemStatsEvent
   | CooldownEvent

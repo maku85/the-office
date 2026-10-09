@@ -48,6 +48,38 @@ export interface ChatMessage {
   };
 }
 
+/** Subscription quota as Claude Code reports it (utilization 0..1). */
+export interface QuotaInfo {
+  status: string;
+  fiveHour?: { utilization: number; resetsAt: number };
+  sevenDay?: { utilization: number; resetsAt: number };
+}
+
+/** A whole agent turn handed to a runtime that owns its own tool loop. */
+export interface AgentRunRequest {
+  system: string;
+  prompt: string;
+  /** working directory (the goal's worktree) */
+  cwd: string;
+  /** MCP endpoint serving this agent's office tools; absent = no tools */
+  mcpUrl?: string;
+  maxTurns: number;
+  /** each model message as it streams in (text, reasoning, usage once per message) */
+  onMessage?(m: {
+    model: string;
+    text: string;
+    thinking: string;
+    usage?: ChatMessage["usage"];
+  }): void;
+  onQuota?(q: QuotaInfo): void;
+}
+
+export interface AgentRunResult {
+  /** the final answer */
+  text: string;
+  turns: number;
+}
+
 export interface Provider {
   /** Short identifier for logs / the UI, e.g. `ollama:qwen3:8b`. For a failover
    *  chain this reflects the *currently active* model. */
@@ -57,4 +89,7 @@ export interface Provider {
    *  agent to emit an `agent_model` event. Undefined for a plain provider. */
   readonly lastSwitchReason?: "budget" | "quota" | "error";
   chat(messages: ChatMessage[], tools?: ToolFunctionSpec[]): Promise<ChatMessage>;
+  /** Present on runtimes that run the tool loop themselves (Claude Code): the
+   *  agent hands over the whole task and serves its tools over MCP. */
+  runAgent?(req: AgentRunRequest): Promise<AgentRunResult>;
 }

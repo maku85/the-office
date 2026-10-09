@@ -240,6 +240,7 @@ delegates, verifies), `heavy` / `light` the workers.
 |---|---|---|---|---|
 | `anthropic` | `claude-opus-5-5` | `claude-sonnet-5-5` | `claude-haiku-5-5` | `OFFICE_ANTHROPIC_API_KEY` (or `ANTHROPIC_API_KEY`) |
 | `openai` | `gpt-5.6-sol` | `gpt-5.6-terra` | `gpt-5.6-luna` | `OFFICE_OPENAI_API_KEY` (or `OPENAI_API_KEY`) |
+| `claude-code` | `opus` | `sonnet` | `haiku` | none — your Claude Pro / Max login in Claude Code |
 
 Model specs take a route prefix — `anthropic:<id>` (native Messages API:
 prompt caching, adaptive thinking echoed back across turns, server-side refusal
@@ -256,6 +257,22 @@ The manager picks the worker model **per task** — `assign_task`'s `modelTier`
 the role's usual tier. A rework or retry of a light task runs on heavy
 (`OFFICE_ESCALATE=0` to disable). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
 its model. The UI shows the tier on each task and re-tints the avatar on a switch.
+
+**Claude Code runtime (`claude-code:`)** — runs agents on a Claude subscription
+instead of API credit. Each task is one `claude -p` process in the goal's
+worktree with **no built-in tools, user settings or other MCP servers**
+(`--tools "" --restricted --strict-mcp-config`); the agent's own office tools are
+served to it by an MCP bridge at `/mcp/<token>` (loopback only, one token per
+run), so writes stay confined to `writeRoots`, `run_shell` still asks for
+approval, and every call shows up in the UI as usual. Its stream-json output
+becomes the same `agent_turn` events (reasoning, text, tokens), and its
+rate-limit reports become a `quota` event: the 5-hour / 7-day subscription
+windows appear as bars in the top strip. No $ is shown — it's included in the
+plan. `ANTHROPIC_API_KEY` is stripped from the child's env so it never bills an
+API key. The CLI is found via `OFFICE_CLAUDE_BIN`, then `PATH`, then the binary
+bundled with the VS Code / Cursor extension; log in once by running `claude`.
+Can't sit in a `|` failover chain. Personal use only: sharing the office so
+others run it on *your* login isn't allowed — they need their own API key.
 
 **Manager verification** (`OFFICE_MANAGER_REVIEW`, default `all` with a cloud
 profile, `off` locally) — on its own top-tier model, the manager gets read-only
@@ -416,6 +433,8 @@ built-in demo goal on boot).
 | `OFFICE_ANTHROPIC_FALLBACKS` | `1` | `0` to skip Anthropic's server-side refusal fallback on Opus / Sonnet |
 | `OFFICE_OPENAI_API_KEY` / `_BASE_URL` | `$OPENAI_API_KEY` / `https://api.openai.com/v1` | for `openai:` models |
 | `OFFICE_MAX_OUTPUT_TOKENS` | `16000` | max tokens per cloud reply |
+| `OFFICE_CLAUDE_BIN` | *(auto-detect)* | Claude Code CLI for `claude-code:` models |
+| `OFFICE_CLAUDE_TIMEOUT_MS` | `1800000` | hard timeout for one Claude Code task run |
 | `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
@@ -473,6 +492,8 @@ src/
   llm/ollama.ts           OllamaProvider (native /api/chat) + embeddings
   llm/cloud.ts            CloudProvider (any OpenAI-compatible /chat/completions API)
   llm/anthropic.ts        AnthropicProvider (native Messages API)
+  llm/claudecode.ts       ClaudeCodeProvider (`claude -p` on a subscription)
+  mcp/bridge.ts           serves an agent's office tools to Claude Code over MCP
   llm/failover.ts         FailoverProvider: model chain, quota/budget switchover
   llm/index.ts            provider pool + withRetry: which model each role uses
   mcp/client.ts           minimal stdio JSON-RPC MCP client

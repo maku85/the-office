@@ -19,6 +19,12 @@ export const PROFILES: Record<string, Record<ModelTier, string>> = {
     heavy: "openai:gpt-5.6-terra",
     light: "openai:gpt-5.6-luna",
   },
+  /** your Claude Pro / Max subscription, through the local Claude Code CLI */
+  "claude-code": {
+    top: "claude-code:opus",
+    heavy: "claude-code:sonnet",
+    light: "claude-code:haiku",
+  },
 };
 
 const PROFILE = (process.env.OFFICE_PROFILE ?? "local").trim().toLowerCase();
@@ -120,6 +126,11 @@ export const config = {
     process.env.OFFICE_THINKING_DISPLAY === "omitted"
       ? ("omitted" as const)
       : ("summarized" as const),
+  /** Claude Code CLI for `claude-code:` models. Empty = auto-detect (PATH, then
+   *  the binary bundled with the VS Code / Cursor extension). */
+  claudeBin: process.env.OFFICE_CLAUDE_BIN ?? "",
+  /** Hard timeout for one Claude Code task run (ms). */
+  claudeTimeoutMs: Math.max(10_000, Number(process.env.OFFICE_CLAUDE_TIMEOUT_MS ?? 1_800_000)),
   /** max_tokens per cloud reply (Anthropic requires one). */
   maxOutputTokens: Math.max(256, Number(process.env.OFFICE_MAX_OUTPUT_TOKENS ?? 16_000)),
   /** How many memories to pull into context per recall. */

@@ -21,6 +21,8 @@ export const DEFAULT_PRICES: Record<string, Price> = {
 /** The price for a provider label (`anthropic:claude-opus-5-5`) or bare id:
  *  OFFICE_PRICING by label, then by bare id, then the built-in list. */
 export function priceFor(model: string): Price | undefined {
+  // Claude Code runs on the user's subscription: no per-token bill
+  if (model.startsWith("claude-code:")) return undefined;
   const bare = model.replace(/^[a-z]+:/, "");
   return config.pricing[model] ?? config.pricing[bare] ?? DEFAULT_PRICES[bare];
 }

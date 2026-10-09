@@ -2,6 +2,7 @@ import { config, type ModelTier } from "../config.ts";
 import { OllamaProvider } from "./ollama.ts";
 import { CloudProvider } from "./cloud.ts";
 import { AnthropicProvider } from "./anthropic.ts";
+import { ClaudeCodeProvider, findClaudeBin } from "./claudecode.ts";
 import { FailoverProvider } from "./failover.ts";
 import type { ChatMessage, Provider, ToolFunctionSpec } from "./provider.ts";
 
@@ -9,20 +10,23 @@ export type { Provider, ChatMessage, ToolFunctionSpec } from "./provider.ts";
 export { OllamaProvider } from "./ollama.ts";
 export { CloudProvider } from "./cloud.ts";
 export { AnthropicProvider } from "./anthropic.ts";
+export { ClaudeCodeProvider } from "./claudecode.ts";
 export { FailoverProvider } from "./failover.ts";
 
-const ROUTE = /^(cloud|openai|anthropic):(.+)$/;
+const ROUTE = /^(cloud|openai|anthropic|claude-code):(.+)$/;
 const EFFORT = /@(none|minimal|low|medium|high|xhigh|max)$/;
 
 /** Split a cloud spec `<route>:<model>[@effort]`. Null for a local Ollama model. */
-export function parseSpec(
-  spec: string,
-): { route: "cloud" | "openai" | "anthropic"; model: string; effort?: string } | null {
+export function parseSpec(spec: string): {
+  route: "cloud" | "openai" | "anthropic" | "claude-code";
+  model: string;
+  effort?: string;
+} | null {
   const m = ROUTE.exec(spec.trim());
   if (!m) return null;
   const effort = EFFORT.exec(m[2])?.[1];
   return {
-    route: m[1] as "cloud" | "openai" | "anthropic",
+    route: m[1] as "cloud" | "openai" | "anthropic" | "claude-code",
     model: effort ? m[2].slice(0, -(effort.length + 1)) : m[2],
     effort,
   };
@@ -88,6 +92,7 @@ export function withRetry(provider: Provider, tries = config.llmRetries): Provid
  *  `anthropic:<model>` → the native Messages API (OFFICE_ANTHROPIC_API_KEY),
  *  `openai:<model>` → OpenAI (OFFICE_OPENAI_API_KEY, no temperature sent),
  *  `cloud:<model>` → any OpenAI-compatible API (OFFICE_CLOUD_BASE_URL + _KEY),
+ *  `claude-code:<model>` → the local Claude Code CLI on your subscription,
  *  anything else → a local Ollama model. A trailing `@effort` sets the
  *  reasoning effort on the cloud routes. */
 function resolveOne(spec: string): Provider {
@@ -101,6 +106,21 @@ function resolveOne(spec: string): Provider {
         keepAlive: config.ollamaKeepAlive,
       }),
     );
+  }
+  if (s.route === "claude-code") {
+    const bin = config.claudeBin || findClaudeBin();
+    if (!bin) {
+      throw new Error(
+        `model "${spec}" needs the Claude Code CLI — install it (and run \`claude\` once to log in) or set OFFICE_CLAUDE_BIN`,
+      );
+    }
+    // no withRetry: the CLI retries on its own, and the wrapper would hide runAgent
+    return new ClaudeCodeProvider({
+      bin,
+      model: s.model,
+      effort: s.effort,
+      timeoutMs: config.claudeTimeoutMs,
+    });
   }
   if (s.route === "anthropic") {
     if (!config.anthropicApiKey) {
@@ -161,6 +181,9 @@ export function makeProviderPool(): (spec: string) => Provider {
         .split("|")
         .map((s) => s.trim())
         .filter(Boolean);
+      if (parts.length > 1 && parts.some((m) => m.startsWith("claude-code:"))) {
+        throw new Error(`"${spec}": claude-code models can't be part of a failover chain`);
+      }
       p =
         parts.length > 1
           ? new FailoverProvider(

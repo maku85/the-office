@@ -3,6 +3,14 @@ import { config, type ModelTier } from "../config.ts";
 import type { ChatMessage, Provider } from "../llm/provider.ts";
 import { toToolSpecs, type Tool, type ToolContext } from "../tools/index.ts";
 import { costOf } from "../llm/pricing.ts";
+import { executeTool } from "../tools/exec.ts";
+import { mcpBridge } from "../mcp/bridge.ts";
+
+/** Appended to the brief of an agent whose loop runs in Claude Code. */
+const MCP_NOTE = `Your tools are the office's tools, served by the MCP server "office" — in
+your tool list they are named mcp__office__<tool> (e.g. mcp__office__write_file).
+They are the only tools you have: use them for every file operation, with paths
+relative to the workspace root.`;
 import type { Bus } from "../orchestrator/bus.ts";
 import type { PermissionBroker } from "../orchestrator/permissions.ts";
 import type { OfficeEvent } from "../shared/events.ts";
@@ -104,18 +112,19 @@ export class Agent implements AgentLike {
 
   /** Tally one model reply and emit `agent_turn` (tokens, cost, reasoning). */
   private recordTurn(
-    provider: Provider,
+    label: string,
     turn: number,
     reply: ChatMessage,
     add: (u: NonNullable<ChatMessage["usage"]>, cost: number | undefined) => void,
+    newTurn = true,
   ): void {
     const u = reply.usage ?? { inputTokens: 0, outputTokens: 0 };
-    const cost = costOf(provider.label, u.inputTokens, u.outputTokens, u.cachedInputTokens);
+    const cost = costOf(label, u.inputTokens, u.outputTokens, u.cachedInputTokens);
     add(u, cost);
     const t = this.total;
     t.inputTokens += u.inputTokens;
     t.outputTokens += u.outputTokens;
-    t.turns++;
+    if (newTurn) t.turns++;
     if (cost !== undefined) {
       t.costUsd += cost;
       t.priced = true;
@@ -127,7 +136,7 @@ export class Agent implements AgentLike {
     this.emit({
       type: "agent_turn",
       agent: this.opts.id,
-      model: provider.label,
+      model: label,
       turn,
       inputTokens: u.inputTokens,
       outputTokens: u.outputTokens,
@@ -192,11 +201,53 @@ export class Agent implements AgentLike {
     let activeModel = provider.model;
     let emptyReplies = 0;
     try {
+      // a runtime with its own tool loop (Claude Code): hand over the task and
+      // serve this agent's tools over MCP
+      if (provider.runAgent) {
+        const token = mcpBridge.open({ tools, ctx });
+        try {
+          const run = await provider.runAgent({
+            system: `${this.opts.systemPrompt}\n\n${MCP_NOTE}`,
+            prompt: task,
+            cwd: ctx.workspace,
+            mcpUrl: tools.length ? `http://127.0.0.1:${config.port}/mcp/${token}` : undefined,
+            maxTurns: stepLimit,
+            onMessage: (m) => {
+              if (m.usage) turnsRun++;
+              this.recordTurn(
+                `${provider.label.split(":")[0]}:${m.model}`,
+                turnsRun,
+                { role: "assistant", content: m.text, thinking: m.thinking, usage: m.usage },
+                (u, cost) => {
+                  inTok += u.inputTokens;
+                  outTok += u.outputTokens;
+                  cachedTok += u.cachedInputTokens ?? 0;
+                  if (cost !== undefined) taskCost = (taskCost ?? 0) + cost;
+                },
+                !!m.usage,
+              );
+              this.emit({ type: "agent_state", agent: id, state: "thinking", task });
+            },
+            onQuota: (q) => this.emit({ type: "quota", source: "claude-code", ...q }),
+          });
+          const summary = run.text.trim() || "(no output produced)";
+          this.emit({ type: "agent_message", agent: id, target: "all", text: summary });
+          this.emit({ type: "agent_state", agent: id, state: "done", progress: 1 });
+          this.emit({ type: "log", agent: id, level: "info", text: "task complete" });
+          return summary;
+        } catch (err) {
+          this.emit({ type: "agent_state", agent: id, state: "idle" });
+          throw err;
+        } finally {
+          mcpBridge.close(token);
+        }
+      }
+
       for (let turn = 0; turn < stepLimit; turn++) {
         turnsRun = turn + 1;
         const reply = await provider.chat(messages, toolSpec);
         messages.push(reply);
-        this.recordTurn(provider, turnsRun, reply, (u, cost) => {
+        this.recordTurn(provider.label, turnsRun, reply, (u, cost) => {
           inTok += u.inputTokens;
           outTok += u.outputTokens;
           cachedTok += u.cachedInputTokens ?? 0;
@@ -254,66 +305,13 @@ export class Agent implements AgentLike {
         for (const call of calls) {
           const callId = call.id ?? randomUUID();
           const name = call.function.name;
-          const args = call.function.arguments ?? {};
-          this.emit({ type: "tool_call", agent: id, tool: name, args, callId });
-
-          const tool = tools.find((t) => t.name === name);
-          if (!tool) {
-            messages.push({
-              role: "tool",
-              tool_name: name,
-              tool_call_id: callId,
-              content: `unknown tool: ${name}`,
-            });
-            continue;
-          }
-
-          if (tool.permission) {
-            const { key, detail } = tool.permission(args);
-            this.emit({ type: "agent_state", agent: id, state: "blocked", task: name });
-            const verdict = await broker.check({
-              agent: id,
-              tool: name,
-              key,
-              detail,
-              cwd: ctx.workspace,
-            });
-            if (!verdict.ok) {
-              this.emit({
-                type: "tool_result",
-                agent: id,
-                tool: name,
-                callId,
-                ok: false,
-                summary: `blocked (${verdict.reason})`,
-              });
-              messages.push({
-                role: "tool",
-                tool_name: name,
-                tool_call_id: callId,
-                content: `This action was blocked (${verdict.reason}). Do not retry it; find another way.`,
-              });
-              continue;
-            }
-          }
-
-          this.emit({ type: "agent_state", agent: id, state: "working", task: name });
-          let output: string;
-          let ok = true;
-          try {
-            output = await tool.run(args, ctx);
-          } catch (err) {
-            ok = false;
-            output = `error: ${(err as Error).message}`;
-          }
-          this.emit({
-            type: "tool_result",
-            agent: id,
-            tool: name,
+          const { output } = await executeTool(
+            tools,
+            name,
+            call.function.arguments ?? {},
+            ctx,
             callId,
-            ok,
-            summary: output.slice(0, 200),
-          });
+          );
           messages.push({ role: "tool", tool_name: name, tool_call_id: callId, content: output });
         }
 

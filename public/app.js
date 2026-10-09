@@ -170,7 +170,8 @@ function renderCard(jumpToEnd) {
 
   const label = a.modelLabel || a.model || "?";
   const local = /^ollama:/.test(label);
-  fact("model", [label], [local ? " · local" : "", "sub"]);
+  const subscription = /^claude-code:/.test(label);
+  fact("model", [label], [local ? " · local" : subscription ? " · via Claude Code" : "", "sub"]);
 
   const what = a.state === "working" && a.task ? ` · ${a.task}` : "";
   fact("state", [`${a.state || "idle"}${what}`]);
@@ -193,9 +194,11 @@ function renderCard(jumpToEnd) {
     fact("spent", [
       local
         ? "free (local model)"
-        : tot
-          ? "no price for this model — add it to OFFICE_PRICING"
-          : "—",
+        : subscription
+          ? "included in your Claude subscription — quota bars at the top"
+          : tot
+            ? "no price for this model — add it to OFFICE_PRICING"
+            : "—",
       "sub",
     ]);
   }
@@ -542,7 +545,12 @@ function handle(event) {
       break;
     }
     case "system":
-      renderSystem(event);
+      lastSystem = event;
+      renderSystem();
+      break;
+    case "quota":
+      lastQuota = event;
+      renderSystem();
       break;
     case "cooldown": {
       const keep = new Set(event.keep || []);
@@ -578,7 +586,37 @@ function bar(label, used, total, unit, cls) {
   );
 }
 
-function renderSystem(s) {
+let lastSystem = null;
+let lastQuota = null; // Claude subscription windows, from Claude Code runs
+
+/** "claude 5h ▮▮▯ 32%" — one row per quota window; the reset time is in the tooltip. */
+function quotaRows(q) {
+  const row = (label, w) => {
+    if (!w) return "";
+    const pct = Math.round(w.utilization * 100);
+    const level = pct >= 90 ? "hot" : pct >= 75 ? "warn" : "";
+    const at = w.resetsAt ? new Date(w.resetsAt * 1000) : null;
+    const resets = at
+      ? at.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
+      : "";
+    return (
+      `<div class="row" title="Claude subscription · ${label} window${resets ? ` · resets ${resets}` : ""}">` +
+      `<span class="lbl">claude ${label}</span>` +
+      `<span class="bar ${level}"><span style="width:${Math.min(100, pct)}%"></span></span>` +
+      `<span class="val">${pct}%</span></div>`
+    );
+  };
+  return row("5h", q.fiveHour) + row("7d", q.sevenDay);
+}
+
+function renderSystem() {
+  const s = lastSystem;
+  const quota = lastQuota ? quotaRows(lastQuota) : "";
+  if (!s) {
+    sysEl.innerHTML = quota;
+    sysEl.hidden = !quota;
+    return;
+  }
   const rows = [bar("CPU", s.cpu, 100, ""), bar("RAM", s.memUsedMB, s.memTotalMB, "GB")];
   if (s.swapTotalMB) rows.push(bar("swap", s.swapUsedMB || 0, s.swapTotalMB, "GB"));
   const rss = s.procRssMB < 1024 ? `${s.procRssMB}M` : `${(s.procRssMB / 1024).toFixed(1)}G`;
@@ -601,7 +639,7 @@ function renderSystem(s) {
         .join("") +
       `</div>`;
   }
-  sysEl.innerHTML = rows.join("") + models + `<div class="meta">${meta.join(" · ")}</div>`;
+  sysEl.innerHTML = quota + rows.join("") + models + `<div class="meta">${meta.join(" · ")}</div>`;
   sysEl.hidden = false;
 }
 
