@@ -301,6 +301,14 @@ Prices for the profile models are built in (`llm/pricing.ts`); `OFFICE_PRICING`
 overrides them or adds others (`{"model": {"in": 3, "out": 15, "cached": 0.3}}`,
 $ per 1M tokens).
 
+**Project recap** — when a goal ends (done or failed) the office emits a
+`goal_recap` and the UI opens a summary: duration, how many agents and models
+worked on it, runs and model turns, tokens (in / out / from cache), the
+estimated cost (or "subscription" for Claude Code runs, with the 5h / 7d quota
+before → after), tasks done and reviews sent back, then per-agent, per-model
+and per-task tables. The goal keeps a **recap** button to reopen it, and a
+Markdown copy is saved to `<workspace>/.office/recaps/<date>-<goal>.md`.
+
 Memory embeddings stay on local Ollama (`nomic-embed-text`) in every profile;
 without Ollama, recall degrades to "most recent".
 

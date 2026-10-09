@@ -185,6 +185,70 @@ export interface QuotaEvent {
   sevenDay?: { utilization: number; resetsAt: number };
 }
 
+/** End-of-goal report: who worked on it, on which models, for how long, with
+ *  how many tokens and at what cost. Emitted once per goal, done or failed. */
+export interface GoalRecapEvent {
+  type: "goal_recap";
+  goalId: string;
+  text: string;
+  status: "done" | "failed";
+  /** wall-clock for the whole goal */
+  ms: number;
+  commit?: string;
+  /** where the Markdown copy was saved, if it was */
+  file?: string;
+  totals: {
+    agents: number;
+    models: number;
+    /** agent runs (one per task attempt, review, check-in, answer…) */
+    runs: number;
+    turns: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    /** absent when no model used had a known price */
+    costUsd?: number;
+  };
+  agents: Array<{
+    agent: AgentId;
+    role: string;
+    /** provider labels this agent ran on */
+    models: string[];
+    runs: number;
+    turns: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    costUsd?: number;
+    /** summed run time (active, not wall-clock) */
+    ms: number;
+    tasksDone: number;
+    tasksFailed: number;
+  }>;
+  models: Array<{
+    model: string;
+    agents: AgentId[];
+    runs: number;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    costUsd?: number;
+  }>;
+  tasks: Array<{
+    title: string;
+    assignee: AgentId;
+    status: TaskStatus;
+    revisions: number;
+    tier?: "heavy" | "light";
+  }>;
+  reviews: { approved: number; changesRequested: number };
+  /** Claude subscription utilization (0..1) before → after, for Claude Code runs */
+  quota?: {
+    fiveHour: { start?: number; end?: number };
+    sevenDay: { start?: number; end?: number };
+  };
+}
+
 /** One model turn of an agent — what the agent card shows live. */
 export interface AgentTurnEvent {
   type: "agent_turn";
@@ -294,6 +358,7 @@ export type OfficeEvent =
   | UsageEvent
   | AgentTurnEvent
   | QuotaEvent
+  | GoalRecapEvent
   | AgentDismissedEvent
   | SystemStatsEvent
   | CooldownEvent

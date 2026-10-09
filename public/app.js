@@ -16,6 +16,7 @@ const planEl = document.getElementById("plan");
 const planBlock = document.getElementById("plan-block");
 const planApprovalCheckbox = document.getElementById("plan-approval");
 const cardEl = document.getElementById("agent-card");
+const recapEl = document.getElementById("recap");
 
 const TASK_GLYPH = {
   queued: "▪",
@@ -35,6 +36,8 @@ const goals = new Map(); // goalId -> { text, status, commit }
 const memories = new Map(); // id -> { kind, agent, text }
 const goalUsage = new Map(); // goalId -> { text, inputTokens, outputTokens, ms, costUsd? }
 const plans = new Map(); // requestId -> { goalId, round, tasks }
+const recaps = new Map(); // goalId -> goal_recap event
+let replaying = false; // true while a snapshot is replayed (don't pop dialogs)
 
 /* ---------- notification sounds (WebAudio, no files) ---------- */
 
@@ -249,10 +252,170 @@ cardEl.querySelector(".close").addEventListener("click", () => {
   selectAgent(null);
 });
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !recapEl.hidden) {
+    closeRecap();
+    return;
+  }
   if (e.key === "Escape" && selectedAgent && document.activeElement !== commandInput) {
     renderer.select(null);
     selectAgent(null);
   }
+});
+
+/* ---------- end-of-goal recap ---------- */
+
+function fmtDuration(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/** element helper: el("td", { className: "n" }, "12") */
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  for (const c of children) if (c != null && c !== "") node.append(c);
+  return node;
+}
+
+function recapTable(head, rows) {
+  const thead = el(
+    "thead",
+    null,
+    el("tr", null, ...head.map(([t, n]) => el("th", { className: n ? "n" : "" }, t))),
+  );
+  const tbody = el("tbody");
+  for (const cells of rows) {
+    tbody.append(
+      el(
+        "tr",
+        null,
+        ...cells.map(([v, cls]) => el("td", { className: cls || "" }, ...[].concat(v))),
+      ),
+    );
+  }
+  return el("div", { className: "scroll" }, el("table", null, thead, tbody));
+}
+
+function showRecap(goalId) {
+  const r = recaps.get(goalId);
+  if (!r) return;
+  const t = r.totals;
+  const status = recapEl.querySelector(".status");
+  status.className = `status ${r.status}`;
+  status.textContent = r.status;
+  const body = recapEl.querySelector(".body");
+  body.textContent = "";
+
+  const subscription = r.models.some((m) => m.model.startsWith("claude-code:"));
+  const cost =
+    t.costUsd != null
+      ? [fmtUsd(t.costUsd), subscription ? "+ Claude subscription" : "estimated"]
+      : [
+          subscription ? "subscription" : "—",
+          subscription ? "included in your plan" : "no priced models",
+        ];
+  const done = r.tasks.filter((x) => x.status === "done").length;
+  const stat = (k, v, s, cls) =>
+    el(
+      "div",
+      { className: "stat" },
+      el("div", { className: "k" }, k),
+      el("div", { className: `v ${cls || ""}` }, v),
+      s ? el("div", { className: "s" }, s) : "",
+    );
+  const stats = el(
+    "div",
+    { className: "stats" },
+    stat(
+      "duration",
+      fmtDuration(r.ms),
+      r.commit ? `merged ${r.commit}` : r.status === "failed" ? "not merged" : "",
+    ),
+    stat("agents", String(t.agents), `${t.runs} runs · ${t.turns} turns`),
+    stat("models", String(t.models)),
+    stat(
+      "tokens",
+      `${fmtTok(t.inputTokens + t.outputTokens)}`,
+      `${fmtTok(t.inputTokens)} in · ${fmtTok(t.outputTokens)} out · ${fmtTok(t.cachedInputTokens)} cached`,
+    ),
+    stat("cost", cost[0], cost[1], t.costUsd != null ? "cost" : ""),
+    stat(
+      "tasks",
+      `${done}/${r.tasks.length}`,
+      `${r.reviews.approved} approved · ${r.reviews.changesRequested} sent back`,
+    ),
+  );
+  if (r.quota) {
+    const p = (v) => (v == null ? "?" : `${Math.round(v * 100)}%`);
+    stats.append(
+      stat(
+        "claude 5h",
+        `${p(r.quota.fiveHour.start)} → ${p(r.quota.fiveHour.end)}`,
+        `7d ${p(r.quota.sevenDay.start)} → ${p(r.quota.sevenDay.end)}`,
+      ),
+    );
+  }
+  body.append(el("div", { className: "goal" }, r.text), stats);
+
+  body.append(
+    el("h3", null, "Agents"),
+    recapTable(
+      [
+        ["agent"],
+        ["role"],
+        ["model(s)"],
+        ["runs", 1],
+        ["tokens in / out", 1],
+        ["active", 1],
+        ["tasks", 1],
+        ["cost", 1],
+      ],
+      r.agents.map((a) => [
+        [a.agent],
+        [a.role || "—", "sub"],
+        [a.models.join(", "), "wrap"],
+        [String(a.runs), "n"],
+        [`${fmtTok(a.inputTokens)} / ${fmtTok(a.outputTokens)}`, "n"],
+        [fmtDuration(a.ms), "n"],
+        [`${a.tasksDone}${a.tasksFailed ? ` (+${a.tasksFailed} ✗)` : ""}`, "n"],
+        [a.costUsd != null ? fmtUsd(a.costUsd) : "—", "n"],
+      ]),
+    ),
+    el("h3", null, "Models"),
+    recapTable(
+      [["model"], ["used by"], ["runs", 1], ["tokens in / out", 1], ["cost", 1]],
+      r.models.map((m) => [
+        [m.model],
+        [m.agents.join(", "), "wrap"],
+        [String(m.runs), "n"],
+        [`${fmtTok(m.inputTokens)} / ${fmtTok(m.outputTokens)}`, "n"],
+        [m.costUsd != null ? fmtUsd(m.costUsd) : "—", "n"],
+      ]),
+    ),
+    el("h3", null, "Tasks"),
+    recapTable(
+      [["task"], ["assignee"], ["model tier"], ["status"], ["reworks", 1]],
+      r.tasks.map((x) => [
+        [x.title, "wrap"],
+        [x.assignee],
+        [x.tier || "default", "sub"],
+        [x.status, x.status],
+        [String(x.revisions), "n"],
+      ]),
+    ),
+  );
+  if (r.file) body.append(el("div", { className: "file" }, `saved: ${r.file}`));
+  recapEl.hidden = false;
+}
+
+function closeRecap() {
+  recapEl.hidden = true;
+}
+recapEl.querySelector(".close").addEventListener("click", closeRecap);
+recapEl.addEventListener("click", (e) => {
+  if (e.target === recapEl) closeRecap(); // click on the backdrop
 });
 
 /* ---------- event handling ---------- */
@@ -364,6 +527,19 @@ function handle(event) {
         }
       });
       log(`meeting: ${event.participants.join(" + ")} — ${event.topic}`, "info");
+      break;
+    }
+    case "goal_recap": {
+      recaps.set(event.goalId, event);
+      renderGoals();
+      if (!replaying) showRecap(event.goalId);
+      const t = event.totals;
+      log(
+        `recap: ${t.agents} agents · ${t.models} models · ${fmtDuration(event.ms)} · ` +
+          `${fmtTok(t.inputTokens)} in / ${fmtTok(t.outputTokens)} out` +
+          (t.costUsd != null ? ` · ${fmtUsd(t.costUsd)}` : ""),
+        "info",
+      );
       break;
     }
     case "goal_update": {
@@ -833,6 +1009,13 @@ function renderGoals() {
       undo.onclick = () => send({ type: "undo_goal", goalId });
       li.appendChild(undo);
     }
+    if (recaps.has(goalId)) {
+      const btn = document.createElement("button");
+      btn.className = "recap-btn";
+      btn.textContent = "recap";
+      btn.onclick = () => showRecap(goalId);
+      li.appendChild(btn);
+    }
     goalsEl.appendChild(li);
   }
 }
@@ -964,8 +1147,14 @@ function connect() {
       tasks.clear();
       goals.clear();
       memories.clear();
+      recaps.clear();
       logEl.innerHTML = "";
-      msg.events.forEach(handle);
+      replaying = true;
+      try {
+        msg.events.forEach(handle);
+      } finally {
+        replaying = false;
+      }
       renderApprovals();
       renderPlans();
       renderGoals();

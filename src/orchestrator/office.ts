@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { Bus } from "./bus.ts";
 import type { AgentLike } from "../agents/agent.ts";
-import type { TaskStatus, SystemStatsEvent, GoalUpdateEvent } from "../shared/events.ts";
+import type {
+  TaskStatus,
+  SystemStatsEvent,
+  GoalUpdateEvent,
+  QuotaEvent,
+} from "../shared/events.ts";
+import { RecapCollector, formatRecap } from "./recap.ts";
 import { type Memory, formatMemories } from "./memory.ts";
 import { type Vcs, slugify } from "./vcs.ts";
 import { smokeProject, formatSmoke } from "./smoke.ts";
@@ -147,6 +153,14 @@ export class Office {
   /** per-model token tally for the goal currently running (null between goals) */
   private goalUsage: Map<string, { inTok: number; outTok: number; cachedTok: number }> | null =
     null;
+  /** tallies the running goal for its end-of-goal recap (null between goals) */
+  private recap: RecapCollector | null = null;
+  /** last subscription quota report — the recap's "before" */
+  private lastQuota: QuotaEvent | null = null;
+  /** folder the Markdown recaps are saved to (set via {@link enableRecapFiles}) */
+  private recapDir: string | null = null;
+  /** agent id → role key, for the recap (hires keep theirs after dismissal) */
+  private readonly roles = new Map<string, string>();
   /** goals finished so far — drives the periodic reflection pass */
   private goalsCompleted = 0;
   /** one-shot LLM call for reflection (set via {@link enableReflection}) */
@@ -173,6 +187,8 @@ export class Office {
     this.vcs = vcs;
     this.skills = skills;
     this.bus.onEvent((e) => {
+      this.recap?.observe(e);
+      if (e.type === "quota") this.lastQuota = e;
       if (e.type === "system") {
         this.lastStats = e;
       } else if (e.type === "usage" && this.goalUsage) {
@@ -378,6 +394,12 @@ export class Office {
   }
 
   setTeam(team: { manager: AgentLike; workers: AgentLike[] }): void {
+    this.roles.set(team.manager.id, "manager");
+    // seed workers describe themselves as "<id> (<role>): …"
+    for (const w of team.workers) {
+      const role = /^\S+ \(([^)]+)\)/.exec(w.describe())?.[1];
+      if (role) this.roles.set(w.id, role);
+    }
     this.manager = team.manager;
     this.workers = new Map(team.workers.map((w) => [w.id, w]));
   }
@@ -385,6 +407,11 @@ export class Office {
   /** Provide the factory the `hire_agent` tool uses to spawn specialists. */
   enableHiring(factory: HireFactory): void {
     this.hireFactory = factory;
+  }
+
+  /** Save each goal's recap as Markdown in `dir`. Without it, recaps are only emitted. */
+  enableRecapFiles(dir: string): void {
+    this.recapDir = dir;
   }
 
   /** Wire the one-shot LLM call the periodic reflection pass uses to distil
@@ -419,6 +446,7 @@ export class Office {
     }
     const desk = this.freeHireDesk(roleKey);
     const agent = this.hireFactory({ id, roleKey, desk, focus });
+    this.roles.set(id, roleKey);
     this.workers.set(id, agent);
     this.hired.set(id, desk);
     agent.register();
@@ -1062,7 +1090,9 @@ export class Office {
   private async runGoal(goal: Goal): Promise<boolean> {
     if (!this.manager) throw new Error("office has no team");
     this.goalUsage = new Map();
+    this.recap = new RecapCollector(this.lastQuota);
     const goalStart = Date.now();
+    let outcome: "done" | "failed" = "failed";
     try {
       this.queue = [];
       this.activeGoalText = goal.text;
@@ -1228,10 +1258,54 @@ export class Office {
         for (const id of [...this.hired.keys()]) this.dismiss(id);
       }
       this.activeGoalText = null;
+      if (failures === 0) outcome = "done";
       return failures === 0;
     } finally {
       goal.usage = this.summariseUsage(Date.now() - goalStart);
       this.goalUsage = null;
+      this.emitRecap(goal, outcome, Date.now() - goalStart);
+    }
+  }
+
+  /** Build the goal's recap, save a Markdown copy (if enabled), and emit it. Never throws — a report must not fail a goal. */
+  private emitRecap(goal: Goal, status: "done" | "failed", ms: number): void {
+    const collector = this.recap;
+    this.recap = null;
+    if (!collector) return;
+    try {
+      const recap = collector.build({
+        goalId: goal.id,
+        text: goal.text,
+        status,
+        ms,
+        commit: goal.commit,
+        tasks: this.queue.map((t) => ({
+          title: t.title,
+          assignee: t.assignee,
+          status: t.status,
+          revisions: t.revisions,
+          tier: t.tier,
+        })),
+        roleOf: (id) => this.roles.get(id) ?? "",
+      });
+      if (this.recapDir) {
+        try {
+          fs.mkdirSync(this.recapDir, { recursive: true });
+          const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+          const file = path.join(this.recapDir, `${stamp}-${slugify(goal.text)}.md`);
+          fs.writeFileSync(file, formatRecap(recap));
+          recap.file = file;
+        } catch {
+          /* the event still carries everything */
+        }
+      }
+      this.bus.emit(recap);
+    } catch (err) {
+      this.bus.emit({
+        type: "log",
+        level: "warn",
+        text: `recap skipped: ${(err as Error).message}`,
+      });
     }
   }
 }

@@ -46,6 +46,7 @@ async function main(): Promise<void> {
   );
   if (skills.all.length) console.log(`skills → ${skills.all.map((s) => s.name).join(", ")}`);
   const office = new Office(bus, memory, vcs, skills);
+  office.enableRecapFiles(path.join(config.workspace, ".office", "recaps"));
   const memoryTools = makeMemoryTools(memory);
   const providerPool = makeProviderPool();
   // resolve every tier up front: a missing API key fails at boot, not mid-goal
