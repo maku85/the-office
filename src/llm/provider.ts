@@ -70,6 +70,8 @@ export interface AgentRunRequest {
     text: string;
     thinking: string;
     usage?: ChatMessage["usage"];
+    /** a usage-only correction at the end of the run, not a new model turn */
+    final?: boolean;
   }): void;
   onQuota?(q: QuotaInfo): void;
 }

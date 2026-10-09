@@ -188,7 +188,7 @@ export class Vcs {
       this.bus.emit({
         type: "log",
         level: "warn",
-        text: `vcs: merge conflict on ${g.branch}; branch kept for review`,
+        text: `vcs: could not merge ${g.branch} (${(merge.err || merge.out).split("\n").slice(0, 3).join(" ").slice(0, 300)}); branch kept for review`,
       });
       return { merged: false };
     }

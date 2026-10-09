@@ -77,7 +77,14 @@ test("runAgent: isolated CLI flags, MCP config, prompt on stdin, subscription en
     mcpServers: { office: { type: "http", url: "http://127.0.0.1:1/mcp/tok" } },
   });
 
-  assert.equal(messages.length, 2, "one event per block");
+  assert.equal(messages.length, 3, "one event per block + the final usage correction");
+  assert.deepEqual(messages[2], {
+    model: "claude-sonnet-5-5",
+    text: "",
+    thinking: "",
+    usage: { inputTokens: 0, outputTokens: 400, cachedInputTokens: 0 },
+    final: true,
+  });
   assert.equal(messages[0].thinking, "plan it");
   assert.equal(messages[1].text, "working");
   assert.equal(messages[0].model, "claude-sonnet-5-5", "the real model id from init");
@@ -111,7 +118,7 @@ test("chat(): a one-shot completion through the CLI", async () => {
     ]),
   );
   assert.equal(reply.content, "all done");
-  assert.equal(reply.usage?.outputTokens, 5);
+  assert.equal(reply.usage?.outputTokens, 405, "chat() reports the run's true total");
 });
 
 test("failures: too many turns, a usage limit, a crash", async () => {

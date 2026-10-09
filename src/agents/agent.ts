@@ -213,7 +213,8 @@ export class Agent implements AgentLike {
             mcpUrl: tools.length ? `http://127.0.0.1:${config.port}/mcp/${token}` : undefined,
             maxTurns: stepLimit,
             onMessage: (m) => {
-              if (m.usage) turnsRun++;
+              const newTurn = !!m.usage && !m.final;
+              if (newTurn) turnsRun++;
               this.recordTurn(
                 `${provider.label.split(":")[0]}:${m.model}`,
                 turnsRun,
@@ -224,7 +225,7 @@ export class Agent implements AgentLike {
                   cachedTok += u.cachedInputTokens ?? 0;
                   if (cost !== undefined) taskCost = (taskCost ?? 0) + cost;
                 },
-                !!m.usage,
+                newTurn,
               );
               this.emit({ type: "agent_state", agent: id, state: "thinking", task });
             },

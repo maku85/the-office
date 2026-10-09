@@ -43,5 +43,13 @@ process.stdin.on("end", () => {
     out({ type: "result", subtype: "success", is_error: true, result: "Claude AI usage limit reached" });
     return;
   }
-  out({ type: "result", subtype: "success", is_error: false, result: "all done", num_turns: 1 });
+  out({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "all done",
+    num_turns: 1,
+    // the real totals: output grew after the message's start-of-stream snapshot
+    usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 405 },
+  });
 });

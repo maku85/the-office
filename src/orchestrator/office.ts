@@ -147,6 +147,9 @@ export class Office {
   private readonly hired = new Map<string, string>(); // id -> desk
   private pendingReview: ReviewVerdict | null = null;
   private activeGoalText: string | null = null;
+  /** the running goal's worktree — every manager turn works there too, so a
+   *  create_project scaffold lands on the goal branch, never on main */
+  private activeTree: string | null = null;
   private acceptingTasks = false;
   private askChain: Promise<unknown> = Promise.resolve();
   private lastStats: SystemStatsEvent | null = null;
@@ -549,6 +552,7 @@ export class Office {
       this.bus.emit({ type: "meeting", participants: [asker, this.manager.id], topic: "question" });
       const answer = await this.manager.runTask(
         managerAnswerPrompt(this.activeGoalText ?? "(no active goal)", asker, question),
+        this.activeTree ?? undefined,
       );
       this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
       this.bus.emit({ type: "answer", to: asker, text: answer });
@@ -563,7 +567,9 @@ export class Office {
   private async checkIn(task: Task): Promise<void> {
     if (!this.manager || !config.checkIns || this.managerReviewsTasks) return;
     this.bus.emit({ type: "board", task: task.title, by: this.manager.id, phase: "check" });
-    const note = (await this.manager.runTask(checkInPrompt(task))).trim();
+    const note = (
+      await this.manager.runTask(checkInPrompt(task), this.activeTree ?? undefined)
+    ).trim();
     this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
     if (note && note.length < 300) {
       this.bus.emit({ type: "log", agent: this.manager.id, level: "info", text: note });
@@ -1066,7 +1072,7 @@ export class Office {
       const before = this.queue.length;
       this.acceptingTasks = true;
       try {
-        await manager.runTask(fixPlanPrompt(goal.text, findings, this.teamDirectory()));
+        await manager.runTask(fixPlanPrompt(goal.text, findings, this.teamDirectory()), tree);
       } finally {
         this.acceptingTasks = false;
         this.bus.emit({ type: "agent_state", agent: manager.id, state: "idle" });
@@ -1102,11 +1108,15 @@ export class Office {
       const tree = this.vcs
         ? await this.vcs.startGoal(goal.id, slugify(goal.text))
         : config.workspace;
+      this.activeTree = tree;
 
       // 1. plan — seed the manager with what the office already knows
       this.acceptingTasks = true;
       const planContext = this.memory ? formatMemories(this.memory.blackboard(12)) : "";
-      await this.manager.runTask(planningPrompt(goal.text, this.teamDirectory(), planContext));
+      await this.manager.runTask(
+        planningPrompt(goal.text, this.teamDirectory(), planContext),
+        tree,
+      );
       this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
 
       // 1b. if the manager hired specialists but queued them no work, prompt once more
@@ -1114,13 +1124,13 @@ export class Office {
         (id) => !this.queue.some((t) => t.assignee === id),
       );
       if (idleHires.length) {
-        await this.manager.runTask(assignmentNudge(idleHires));
+        await this.manager.runTask(assignmentNudge(idleHires), tree);
         this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
       }
 
       // 1c. reviewers on the team but nothing set to be reviewed → prompt once
       if (this.hired.size > 0 && !this.queue.some((t) => t.reviewedBy)) {
-        await this.manager.runTask(reviewNudge([...this.hired.keys()]));
+        await this.manager.runTask(reviewNudge([...this.hired.keys()]), tree);
         this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
       }
 
@@ -1168,6 +1178,7 @@ export class Office {
             `${planningPrompt(goal.text, this.teamDirectory(), planContext)}\n\n` +
               `The previous plan was REJECTED. Produce a revised plan addressing:\n` +
               `${decision.feedback ?? "make it better"}`,
+            tree,
           );
           this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
           this.acceptingTasks = false;
@@ -1195,7 +1206,10 @@ export class Office {
 
       // 3. review
       const reviewContext = await this.recallBlock(goal.text);
-      const report = await this.manager.runTask(reviewPrompt(goal.text, this.queue, reviewContext));
+      const report = await this.manager.runTask(
+        reviewPrompt(goal.text, this.queue, reviewContext),
+        tree,
+      );
       this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
       await this.memory?.remember({
         kind: "decision",
@@ -1243,6 +1257,15 @@ export class Office {
         if (failures === 0) {
           const { merged, commit } = await this.vcs.finishGoal(goal.id, goal.text);
           if (merged) goal.commit = commit;
+          else {
+            // the work is fine but didn't reach main — that's not "done"
+            failures++;
+            this.bus.emit({
+              type: "log",
+              level: "error",
+              text: "goal finished but could not be merged into main — its branch is kept for review",
+            });
+          }
         } else {
           this.bus.emit({
             type: "log",
@@ -1261,6 +1284,7 @@ export class Office {
       if (failures === 0) outcome = "done";
       return failures === 0;
     } finally {
+      this.activeTree = null;
       goal.usage = this.summariseUsage(Date.now() - goalStart);
       this.goalUsage = null;
       this.emitRecap(goal, outcome, Date.now() - goalStart);

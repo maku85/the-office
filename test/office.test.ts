@@ -1131,3 +1131,48 @@ test("reflection fires every N goals and records an insight", async () => {
     config.reflectEvery = prev;
   }
 });
+
+test("every manager turn in a goal runs in the goal's worktree (no scaffold on main)", async () => {
+  const { bus } = recordingBus();
+  const office = new Office(bus, null, null);
+  const seen: Array<string | undefined> = [];
+  const manager: AgentLike = {
+    id: "carol",
+    describe: () => "carol (manager)",
+    async runTask(prompt, ws) {
+      seen.push(ws);
+      if (/A new goal has come in/.test(prompt)) {
+        office.enqueue({ title: "t", details: "d", assignee: "bob" });
+      }
+      return "ok";
+    },
+  };
+  office.setTeam({ manager, workers: [fakeWorker("bob", [])] });
+  office.submitGoal("g");
+  await tick(150);
+  assert.ok(seen.length >= 2, "planning + report at least");
+  assert.ok(
+    seen.every((ws) => ws === config.workspace),
+    `manager turns got: ${JSON.stringify(seen)}`,
+  );
+});
+
+test("a goal whose branch can't be merged is failed, not done", async () => {
+  const { bus, events } = recordingBus();
+  const fakeVcs = {
+    startGoal: async () => config.workspace,
+    finishGoal: async () => ({ merged: false }),
+    abandonGoal: async () => {},
+    commitTask: async () => {},
+    diffStat: async () => "",
+  } as unknown as ConstructorParameters<typeof Office>[2];
+  const office = new Office(bus, null, fakeVcs);
+  office.setTeam({
+    manager: fakeManager(office, [{ to: "bob", title: "build" }]),
+    workers: [fakeWorker("bob", [])],
+  });
+  office.submitGoal("unmergeable");
+  await tick(150);
+  assert.deepEqual(statusesFor(events, "unmergeable").at(-1), "failed");
+  assert.ok(events.some((e) => e.type === "log" && /could not be merged into main/.test(e.text)));
+});

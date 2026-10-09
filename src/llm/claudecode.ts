@@ -64,7 +64,12 @@ export class ClaudeCodeProvider implements Provider {
       cwd: os.tmpdir(),
       maxTurns: 1,
       onMessage: (m) => {
-        if (m.usage) usage = m.usage;
+        if (!m.usage) return;
+        usage = {
+          inputTokens: (usage?.inputTokens ?? 0) + m.usage.inputTokens,
+          outputTokens: (usage?.outputTokens ?? 0) + m.usage.outputTokens,
+          cachedInputTokens: (usage?.cachedInputTokens ?? 0) + (m.usage.cachedInputTokens ?? 0),
+        };
       },
     });
     return { role: "assistant", content: r.text, usage };
@@ -133,6 +138,9 @@ export class ClaudeCodeProvider implements Provider {
       let buf = "";
       let model = this.opts.model;
       const seen = new Set<string>(); // message ids already counted
+      // what onMessage has reported so far — the stream gives each message's
+      // usage as of its *start*, so the result's totals settle the difference
+      const counted = { input: 0, output: 0, cached: 0 };
       let result: Record<string, unknown> | null = null;
 
       const onLine = (line: string) => {
@@ -159,6 +167,14 @@ export class ClaudeCodeProvider implements Provider {
           }
           const blocks = msg.content ?? [];
           const u = msg.usage;
+          if (first && u) {
+            counted.input +=
+              (u.input_tokens ?? 0) +
+              (u.cache_read_input_tokens ?? 0) +
+              (u.cache_creation_input_tokens ?? 0);
+            counted.output += u.output_tokens ?? 0;
+            counted.cached += u.cache_read_input_tokens ?? 0;
+          }
           req.onMessage?.({
             model,
             text: blocks
@@ -187,6 +203,21 @@ export class ClaudeCodeProvider implements Provider {
           if (quota) req.onQuota?.(quota);
         } else if (ev.type === "result") {
           result = ev;
+          const u = ev.usage as Record<string, number> | undefined;
+          if (u) {
+            const input =
+              (u.input_tokens ?? 0) +
+              (u.cache_read_input_tokens ?? 0) +
+              (u.cache_creation_input_tokens ?? 0);
+            const delta = {
+              inputTokens: Math.max(0, input - counted.input),
+              outputTokens: Math.max(0, (u.output_tokens ?? 0) - counted.output),
+              cachedInputTokens: Math.max(0, (u.cache_read_input_tokens ?? 0) - counted.cached),
+            };
+            if (delta.inputTokens || delta.outputTokens) {
+              req.onMessage?.({ model, text: "", thinking: "", usage: delta, final: true });
+            }
+          }
         }
       };
 
