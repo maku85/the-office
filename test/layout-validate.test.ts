@@ -68,7 +68,10 @@ test("furniture on a wall tile is flagged", () => {
 test("a walled-off seat (no path from the door) is flagged", () => {
   const L = clone();
   L.objects.find((o) => o.id === "desk_dev")!.seat = [8, 6]; // meeting carpet
-  L.tiles[8] = "#.....wwwwwwww.....#"; // seal the meeting room's door
+  // ring the seat with walls
+  for (let r = 5; r <= 7; r++)
+    for (let c = 7; c <= 9; c++)
+      if (c !== 8 || r !== 6) L.tiles[r] = L.tiles[r].slice(0, c) + "w" + L.tiles[r].slice(c + 1);
   assert.ok(validate(L).some((s) => /walled off — no path from the door/.test(s)));
 });
 
@@ -84,7 +87,10 @@ test("a wrong-length row and a missing door are flagged", () => {
 test("two objects on the same tile are flagged", () => {
   const L = clone();
   L.objects.push({ type: "plant", col: 10, row: 11 }); // where the water cooler is
-  assert.ok(validate(L).some((s) => /both sit on \(10,11\)/.test(s)));
+  L.objects.push({ type: "prop", sprite: "rug", col: 1, row: 9 }); // under the coffee machine: fine
+  const w = validate(L);
+  assert.ok(w.some((s) => /both sit on \(10,11\)/.test(s)));
+  assert.ok(!w.some((s) => /both sit on \(1,9\)/.test(s)), "a non-solid prop can lie underneath");
 });
 
 test("a decorative prop on a wall is fine; a sprite-less one is flagged", () => {
@@ -98,8 +104,8 @@ test("a decorative prop on a wall is fine; a sprite-less one is flagged", () => 
 
 test("a solid prop that walls off a desk or covers its seat is flagged", () => {
   const L = clone();
-  // desk_dev seat is (3,3); a 2x2 solid prop over the door's corridor + the seat
-  L.objects.push({ type: "prop", sprite: "crate", col: 3, row: 3, w: 1, h: 1, solid: true });
+  const seat = L.objects.find((o) => o.id === "desk_dev")!.seat!;
+  L.objects.push({ type: "prop", sprite: "crate", col: seat[0], row: seat[1], solid: true });
   assert.ok(validate(L).some((s) => /solid prop "crate" covers desk "desk_dev" seat/.test(s)));
 
   const L2 = clone();

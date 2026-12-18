@@ -1,7 +1,7 @@
 // What the agents do on the floor: where they go (their desk, the board, the
-// break room, the library, a huddle, the door) and how they walk there. Pure
+// break room, the library, the sofa, a huddle, the door) and how they walk there. Pure
 // movement logic — no drawing — so it loads in Node for tests.
-//   state in: a.state / a.role / a.desk / a.onBreak / a.boardUntil / a.libraryUntil
+//   state in: a.state / a.role / a.desk / a.onBreak / a.boardUntil / a.inboxUntil / a.libraryUntil
 //             / a.meetingUntil / a.meetingWith / a.leaving
 //   state out: a.col / a.row / a.px / a.py / a.path / a.facing / a.moving / a.animT
 
@@ -11,8 +11,10 @@
     ROWS,
     DESKS,
     BREAK_TILES,
+    LOUNGE_TILES,
     LIBRARY_TILES,
     BOARD_TILES,
+    INBOX,
     WATER,
     DOOR,
     TABLE,
@@ -67,6 +69,10 @@
         a.wanderTarget = { c: d.seatC, r: d.seatR, face: d.face };
       } else if (Math.random() < 0.28) {
         a.wanderTarget = BREAK_TILES[(Math.random() * BREAK_TILES.length) | 0];
+      } else if (LOUNGE_TILES.length && Math.random() < 0.25) {
+        // a sit on the sofa, a little longer than a stroll
+        a.wanderTarget = LOUNGE_TILES[(Math.random() * LOUNGE_TILES.length) | 0];
+        a.wanderT += 6000;
       } else if (Math.random() < 0.2) {
         a.wanderTarget = { c: WATER.c - 1, r: WATER.r };
       } else {
@@ -131,6 +137,7 @@
     if (a.moving) return false;
     if (a.meetingUntil && now < a.meetingUntil)
       return meetingSeats().some((s) => s.c === a.col && s.r === a.row);
+    if (LOUNGE_TILES.some((t) => t.c === a.col && t.r === a.row)) return true;
     const d = DESKS[a.desk];
     return (
       !!d &&
@@ -216,9 +223,12 @@
       const t = BOARD_TILES[(a.boardSlot || 0) % BOARD_TILES.length];
       return { c: t.c, r: t.r, face: "down" };
     }
+    if (INBOX && a.inboxUntil && now < a.inboxUntil) {
+      return { c: INBOX.c, r: INBOX.r - 1, face: "down" }; // in front of the tray
+    }
     if (a.onBreak) {
       const t = BREAK_TILES[(a.breakSlot || 0) % BREAK_TILES.length];
-      return { c: t.c, r: t.r, face: "down" };
+      return { c: t.c, r: t.r, face: t.face || "down" };
     }
     if (a.libraryUntil && now < a.libraryUntil) {
       const t = LIBRARY_TILES[(a.libSlot || 0) % LIBRARY_TILES.length];

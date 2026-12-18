@@ -104,7 +104,7 @@ function init() {
         visible: true,
         rotation: 0,
         x: o.panel[0] * TS,
-        y: (rows - 1) * TS,
+        y: 0, // the board hangs on the north wall
         width: o.panel[1] * TS,
         height: TS,
       });
@@ -121,11 +121,10 @@ function init() {
         height: 0,
         point: true,
       };
-      let extra;
-      if (o.type === "desk")
-        extra = { face: o.face }; // seat is derived on the way back
-      else if (o.type === "prop") {
-        extra = { sprite: o.sprite ?? "" };
+      let extra = o.face ? { face: o.face } : undefined; // desk seat is derived on the way back
+      if (o.type === "prop") {
+        extra = extra ?? {};
+        extra.sprite = o.sprite ?? "";
         if (o.w > 1) extra.w = o.w;
         if (o.h > 1) extra.h = o.h;
         if (o.solid) extra.solid = true;
@@ -276,7 +275,8 @@ function build() {
       const c1 = Math.round((o.x + o.width) / TS) - 1;
       const panelCols = c1 - c0 + 1;
       const cells = [];
-      for (let c = c0 + 1; c <= c0 + panelCols - 2; c++) cells.push([c, rows - 2]);
+      // workers stand in the first row, just in front of the north wall
+      for (let c = c0 + 1; c <= c0 + panelCols - 2; c++) cells.push([c, 1]);
       objects.push({ type: "board", panel: [c0, panelCols], cells });
     } else if (type === "zone") {
       const [c0, r0, c1, r1] = rectCells(o);
@@ -296,11 +296,14 @@ function build() {
         entry.id = o.name || `desk_${col}_${row}`;
         entry.face = p.face || "up";
         entry.seat = (SEAT[entry.face] || SEAT.up)(col, row);
-      } else if (type === "prop") {
-        entry.sprite = p.sprite || "";
-        if (p.w > 1) entry.w = p.w;
-        if (p.h > 1) entry.h = p.h;
-        if (p.solid) entry.solid = true;
+      } else {
+        if (type === "prop") {
+          entry.sprite = p.sprite || "";
+          if (p.w > 1) entry.w = p.w;
+          if (p.h > 1) entry.h = p.h;
+          if (p.solid) entry.solid = true;
+        }
+        if (p.face) entry.face = p.face;
       }
       objects.push(entry);
     }
@@ -330,14 +333,22 @@ const HEADER = `/*
  *          carpet auto-tile from neighbours; just draw the shape.
  * objects — free props, each { "type", … }:
  *   desk  { id, col, row, face:"up"|"down"|"left"|"right", seat:[col,row] }
+ *           (a desk facing "up" against the north wall sits in a built-in nook)
  *           id is a CONTRACT with the engine (agent_registered.desk):
  *           desk_dev / desk_research / desk_manager / hire_1..hire_6, matching
  *           HIRE_DESKS in src/orchestrator/office.ts.
- *   plant | water | snack | break | shelf | door   { col, row }
+ *   plant | water | snack | break | shelf | door | inbox   { col, row, face? }
+ *           (inbox = the requests tray agents walk to with a request_feature;
+ *           face: snack "east" turns its front to +x, break = where people look)
  *           (shelf = library bookshelf; the reading spot is the tile to its left)
  *   prop  { sprite, col, row, w?, h?, solid? }   free decoration:
- *           sprite = an atlas key (plant / chair / table / carpet / wall / …) or
- *           an image path under /assets. solid blocks pathfinding.
+ *           sprite = a prop the renderer draws (fridge / counter / beanbag / sofa /
+ *           cabinet / cactus / large_plant / bin / coffee / island (w×h kitchen island) /
+ *           sofa (every tile a seat) / coffee_table / floor_lamp / rug (w×h, under things) /
+ *           coat_rack / printer;
+ *           clock / small_painting / small_painting_2 on the north wall, or at col 0 on the west wall, h rows tall) or an image
+ *           path. solid blocks pathfinding.
+ *           face: "east" turns fridge / counter / coffee to front +x (default south).
  *   table { rect:[c0,r0,c1,r1] }   meeting table, inclusive bounds
  *   board { panel:[startCol,cols], cells:[[col,row],…] }
  *           panel = where the kanban board is drawn on the wall;

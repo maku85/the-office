@@ -147,6 +147,7 @@
     const spot = new Map();
     for (const o of objs) {
       if (o.rect || o.panel) continue;
+      if (o.type === "prop" && !o.solid) continue; // a rug or a poster can share a tile
       const k = o.col + "," + o.row;
       if (spot.has(k)) out.push(`${spot.get(k)} and ${o.type} both sit on (${o.col},${o.row})`);
       else spot.set(k, o.type + (o.id ? ` "${o.id}"` : ""));

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A local, pixel-art AI office: multiple agents working in a shared space, powered by Ollama.",
+  "description": "A local, isometric AI office: multiple agents working in a shared space, powered by Ollama.",
   "engines": {
     "node": ">=22.9"
   },

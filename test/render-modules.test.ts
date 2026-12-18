@@ -245,6 +245,8 @@ test("goalTile priorities: leaving → door, board, break room, library, desk wh
       world.BREAK_TILES.some((t: any) => t.c === brk.c && t.r === brk.r),
       "a break-room tile",
     );
+    const spot = world.BREAK_TILES.find((t: any) => t.c === brk.c && t.r === brk.r);
+    assert.equal(brk.face, spot.face || "down", "looking the way the spot says (at the kitchen)");
     const lib = behaviour.goalTile(mkAgent("a", { libraryUntil: now + 500 }), now, agents);
     assert.ok(
       world.LIBRARY_TILES.some((t: any) => t.c === lib.c && t.r === lib.r),
@@ -261,6 +263,48 @@ test("goalTile priorities: leaving → door, board, break room, library, desk wh
     const mgr = mkAgent("carol", { role: "manager", desk: "desk_manager", state: "idle" });
     const md = world.DESKS.desk_manager;
     assert.deepEqual(tileOf(behaviour.goalTile(mgr, now, agents)), [md.seatC, md.seatR]);
+  });
+});
+
+test("every sofa tile is a lounge seat: an idle stroll can end there, sitting down", () => {
+  assert.ok(world.LOUNGE_TILES.length >= 2, "the shipped plan has a sofa");
+  for (const t of world.LOUNGE_TILES) {
+    assert.ok(world.solidAt(t.c, t.r), "nobody walks across the sofa");
+    const route = world.bfs({ c: world.DOOR.c, r: world.DOOR.r }, { c: t.c, r: t.r });
+    assert.deepEqual([route.at(-1).c, route.at(-1).r], [t.c, t.r], "but it can be sat on");
+  }
+  const t = world.LOUNGE_TILES[0];
+  const a = mkAgent("a");
+  Object.assign(a, { col: t.c, row: t.r, moving: false });
+  assert.equal(behaviour.isSeated(a, 1000), true);
+  const chosen = new Set<string>();
+  seeded(() => {
+    for (let i = 0; i < 200; i++) {
+      const b = mkAgent("b", { state: "idle", desk: "" });
+      const g = behaviour.wanderTile(b, 1000);
+      chosen.add(`${g.c},${g.r}`);
+    }
+  });
+  assert.ok(
+    world.LOUNGE_TILES.some((l: any) => chosen.has(`${l.c},${l.r}`)),
+    "idle strolls sometimes go to the sofa",
+  );
+});
+
+test("a request walks to the tray; the board is worked from in front of the north wall", () => {
+  seeded(() => {
+    const now = 1000;
+    const inbox = world.INBOX;
+    assert.ok(inbox, "the layout has a requests tray");
+    assert.ok(world.solidAt(inbox.c, inbox.r), "the tray blocks its tile");
+    const at = behaviour.goalTile(mkAgent("a", { inboxUntil: now + 500 }), now, new Map());
+    assert.deepEqual(tileOf(at), [inbox.c, inbox.r - 1], "standing in front of it");
+    assert.ok(world.walkable(at.c, at.r));
+    for (const t of world.BOARD_TILES) {
+      assert.equal(t.r, 1, "the first row, under the board");
+      assert.ok(t.c >= world.BOARD.c0 && t.c < world.BOARD.c0 + world.BOARD.cols);
+      assert.ok(world.walkable(t.c, t.r));
+    }
   });
 });
 
@@ -323,7 +367,7 @@ test("step: a working agent walks from the door to their desk and sits down", ()
   });
 });
 
-test("step: an idle agent strolls around without ever stepping onto a blocked tile", () => {
+test("step: an idle agent strolls around without ever stepping onto a blocked tile (a sofa seat aside)", () => {
   seeded(() => {
     const a = mkAgent("wanderer", { state: "idle", role: "writer", desk: "hire_5" });
     const agents = new Map([["wanderer", a]]);
@@ -333,7 +377,8 @@ test("step: an idle agent strolls around without ever stepping onto a blocked ti
       now += 16.7;
       behaviour.step(a, now, 16.7, agents);
       visited.add(`${a.col},${a.row}`);
-      assert.ok(world.walkable(a.col, a.row), `stood on a blocked tile ${a.col},${a.row}`);
+      const seat = world.LOUNGE_TILES.some((t: any) => t.c === a.col && t.r === a.row);
+      assert.ok(seat || world.walkable(a.col, a.row), `stood on a blocked tile ${a.col},${a.row}`);
     }
     assert.ok(visited.size > 5, `it actually wandered (${visited.size} tiles)`);
   });

@@ -4,10 +4,10 @@
 // art. Agents keep walking on the top-down world grid; every position is projected
 // 2:1 onto the screen here.
 //
-// Furniture is built from procedural solids (boxes with a lit top and two shaded
-// sides), the floor from diamonds. The scene is painted into a half-resolution
-// canvas and scaled up with nearest-neighbour so shapes stay chunky like pixel
-// art, while name plates and bubbles are drawn crisp on top.
+// The look is toon: flat colours, one solid ink outline, drawn straight onto the
+// canvas at screen resolution. Furniture is built from procedural solids (boxes
+// with a lit top and two shaded sides), the floor from diamonds, and the people
+// from inked shapes in their agent's palette (drawPerson).
 //
 // Pure geometry (project / unproject / depth keys) lives in `ns.iso` and is
 // tested in Node; the renderer itself needs a canvas.
@@ -25,7 +25,6 @@
   const OY = WALL_H + 4;
   const WORLD_W = (COLS + ROWS) * (TW / 2);
   const WORLD_H = OY + (COLS + ROWS) * (TH / 2) + 4;
-  const ART = 2; // world units per art pixel in the half-res layer
 
   /** tile coordinates (floats) + height z → scene position */
   function project(tx, ty, z = 0) {
@@ -95,7 +94,6 @@
     WALL_H,
     WORLD_W,
     WORLD_H,
-    ART,
     project,
     unproject,
     depthKey,
@@ -104,16 +102,16 @@
 
   /* ---------- palette ---------- */
 
-  const { shade, palFor, palForModel, buildCharSheet, CW, CH, COL, ROW } = sprites;
+  const { shade, palFor, palForModel } = sprites;
   const { DIM, tag, nameTag, statusChip, bubble } = labels;
 
-  const FLOOR_A = "#8a6c4d";
-  const FLOOR_B = "#7f6347";
-  const CARPET = "#4a5b78";
-  const CARPET_LIT = "#5a6f92";
-  const WALL_BACK = "#58627a"; // north / west walls (wallpaper)
-  const WALL_LOW = "#4a4f5e"; // meeting-room and front walls
-  const WOOD = "#8a6444";
+  const FLOOR_A = "#f2dca8";
+  const FLOOR_B = "#ead196";
+  const CARPET = "#3d5a80";
+  const CARPET_LIT = "#4d70a0";
+  const WALL_BACK = "#fff4dc"; // north / west walls (wallpaper)
+  const WALL_LOW = "#e9dcb8"; // meeting-room and front walls
+  const WOOD = "#e07a3f";
   const STATE_COLOR = {
     idle: "#8b93a3",
     thinking: "#93c5fd",
@@ -132,6 +130,7 @@
 
   function OfficeIsoRenderer(canvas, onWake, onSelect, onBoard) {
     const { DESKS, PLANTS, WATER, SNACK, BREAK_TILES, LIBRARY_SHELVES, TABLE, DOOR, BOARD } = world;
+    const { INBOX } = world;
     const { PROPS, PROP_IMG, ZONES, isImgPath, grid } = world;
     const wake = typeof onWake === "function" ? onWake : () => {};
     let k = 1;
@@ -139,20 +138,13 @@
     canvas.height = WORLD_H;
     const ctx = canvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
-    // the half-resolution layer the scene is painted into
-    const lo = document.createElement("canvas");
-    lo.width = Math.ceil(WORLD_W / ART);
-    lo.height = Math.ceil(WORLD_H / ART);
-    const g = lo.getContext("2d");
+    const g = ctx; // the scene is drawn straight onto the canvas, at screen resolution
     labels.setWorldWidth(WORLD_W);
 
     function resize(cssW, cssH, dpr = 1) {
       const fill = Math.min(cssW / WORLD_W, cssH / WORLD_H);
       if (!(fill > 0)) return;
-      let s = fill * dpr;
-      // an art pixel (ART world units) should cover a whole number of device pixels
-      const snapped = Math.floor(s * ART + 1e-6) / ART;
-      if (snapped >= 1 && snapped >= s * 0.92) s = snapped;
+      const s = fill * dpr;
       const bw = Math.round(WORLD_W * s);
       const bh = Math.round(WORLD_H * s);
       if (bw === canvas.width && bh === canvas.height) return;
@@ -166,7 +158,6 @@
       wake();
     }
 
-    sprites.loadArt(wake);
     sprites.loadPropImages(PROPS, PROP_IMG, isImgPath, wake);
 
     /* ---------- camera + clicks ---------- */
@@ -252,12 +243,11 @@
 
     /* ---------- drawing primitives (all in tile units, on the half-res layer) ---------- */
 
-    const q = (v) => Math.round(v / ART) * ART; // snap to the art-pixel grid
     function poly(pts, fill, stroke) {
       g.beginPath();
       pts.forEach((p, i) => {
-        const x = q(p.x);
-        const y = q(p.y);
+        const x = p.x;
+        const y = p.y;
         if (i) g.lineTo(x, y);
         else g.moveTo(x, y);
       });
@@ -266,7 +256,7 @@
       g.fill();
       if (stroke) {
         g.strokeStyle = stroke;
-        g.lineWidth = ART * 0.5;
+        g.lineWidth = LINE;
         g.stroke();
       }
     }
@@ -280,24 +270,25 @@
     /** face on the plane x = x (looks towards +x, the lower-right side) */
     const xface = (x, y0, y1, z0, z1, fill) =>
       poly([P(x, y0, z1), P(x, y1, z1), P(x, y1, z0), P(x, y0, z0)], fill);
-    const OUTLINE = "rgba(12,14,20,0.55)";
+    const OUTLINE = "#262a36"; // toon ink: one solid line weight everywhere
+    const LINE = 1.2;
     /** a solid: lit top, two shaded sides, a soft shadow on the floor when it stands on it */
     function box(x0, y0, x1, y1, z0, z1, base, outline = OUTLINE) {
       if (z0 === 0 && outline)
         flat(x0 + 0.03, y0 + 0.03, x1 + 0.16, y1 + 0.16, 0, "rgba(0,0,0,0.2)");
-      const left = shade(base, -30);
-      const right = shade(base, -52);
+      const left = shade(base, -12);
+      const right = shade(base, -26);
       yface(y1, x0, x1, z0, z1, left);
       xface(x1, y0, y1, z0, z1, right);
       flat(x0, y0, x1, y1, z1, base, outline);
       if (outline) {
         g.strokeStyle = outline;
-        g.lineWidth = ART * 0.5;
+        g.lineWidth = LINE;
         g.beginPath();
         const pts = [P(x0, y1, z1), P(x0, y1, z0), P(x1, y1, z0), P(x1, y0, z0), P(x1, y0, z1)];
         pts.forEach((p, i) => {
-          if (i) g.lineTo(q(p.x), q(p.y));
-          else g.moveTo(q(p.x), q(p.y));
+          if (i) g.lineTo(p.x, p.y);
+          else g.moveTo(p.x, p.y);
         });
         g.stroke();
       }
@@ -306,7 +297,7 @@
     function blob(tx, ty, z, r, fill) {
       const p = P(tx, ty, z);
       g.beginPath();
-      g.ellipse(q(p.x), q(p.y), r, r * 0.85, 0, 0, Math.PI * 2);
+      g.ellipse(p.x, p.y, r, r * 0.85, 0, 0, Math.PI * 2);
       g.fillStyle = fill;
       g.fill();
     }
@@ -314,7 +305,7 @@
     function leaf(tx, ty, z, len, ang, fill) {
       const p = P(tx, ty, z);
       g.save();
-      g.translate(q(p.x), q(p.y));
+      g.translate(p.x, p.y);
       g.rotate(ang);
       g.beginPath();
       g.ellipse(len / 2, 0, len / 2, len * 0.24, 0, 0, Math.PI * 2);
@@ -345,7 +336,7 @@
     const WINDOWS = [
       ["north", 1.6, 1.8],
       ["west", 1.4, 1.8],
-      ["west", 8.4, 1.8],
+      ["west", 8.05, 1.8], // over the kitchen counter and the coffee machine
     ];
 
     function drawFloor(meetingLit) {
@@ -357,7 +348,19 @@
           if (ch === "#" || ch === "w") continue; // solids draw their own top
           let fill = (c + r) % 2 ? FLOOR_B : FLOOR_A;
           if (ch === "m") fill = meetingLit ? CARPET_LIT : CARPET;
-          else if (ch === "d") fill = "#2b2f3a";
+          else if (ch === "d") {
+            // a doorway in an outer wall is only as deep as the wall
+            const t = WALL_T;
+            flat(
+              c === 0 ? 1 - t : c,
+              r === 0 ? 1 - t : r,
+              c === COLS - 1 ? c + t : c + 1,
+              r === ROWS - 1 ? r + t : r + 1,
+              0,
+              "#2b2f3a",
+            );
+            continue;
+          }
           flat(c, r, c + 1, r + 1, 0, fill);
           if (ch !== "m" && ch !== "d") {
             // planks: a seam along the tile and staggered butt joints
@@ -365,8 +368,8 @@
             g.lineWidth = 1;
             const seg = (a, b) => {
               g.beginPath();
-              g.moveTo(q(a.x), q(a.y));
-              g.lineTo(q(b.x), q(b.y));
+              g.moveTo(a.x, a.y);
+              g.lineTo(b.x, b.y);
               g.stroke();
             };
             seg(P(c, r + 0.5, 0), P(c + 1, r + 0.5, 0));
@@ -385,9 +388,9 @@
         const y1 = carpet.r1 + 1 - o;
         const pts = [P(x0, y0, 0), P(x1, y0, 0), P(x1, y1, 0), P(x0, y1, 0)];
         g.strokeStyle = meetingLit ? "#9fb8e6" : "#7389b0";
-        g.lineWidth = ART;
+        g.lineWidth = LINE;
         g.beginPath();
-        pts.forEach((p, i) => (i ? g.lineTo(q(p.x), q(p.y)) : g.moveTo(q(p.x), q(p.y))));
+        pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
         g.closePath();
         g.stroke();
       }
@@ -433,16 +436,14 @@
       const r0 = Math.min(...BREAK_TILES.map((t) => t.r)) - 0.1;
       const c1 = Math.max(...BREAK_TILES.map((t) => t.c)) + 1.1;
       const r1 = Math.max(...BREAK_TILES.map((t) => t.r)) + 1.1;
-      flat(c0, r0, c1, r1, 0, lit ? "#5a4a7c" : "#4a3f68", "rgba(12,14,20,0.4)");
-      flat(c0 + 0.12, r0 + 0.12, c1 - 0.12, r1 - 0.12, 0, lit ? "#6d5a96" : "#584b7c");
-      flat(c0 + 0.22, r0 + 0.22, c1 - 0.22, r1 - 0.22, 0, lit ? "#8a6f4a" : "#6f5a3e");
-      // a diamond motif in the middle
+      flat(c0, r0, c1, r1, 0, lit ? "#ff8a6e" : "#ee6c4d", OUTLINE);
+      flat(c0 + 0.12, r0 + 0.12, c1 - 0.12, r1 - 0.12, 0, lit ? "#ffb199" : "#f4977d");
+      flat(c0 + 0.22, r0 + 0.22, c1 - 0.22, r1 - 0.22, 0, lit ? "#fff0c2" : "#ffe6a3");
+      // a diamond motif in the middle (a tile-aligned square reads as a diamond on screen)
       const mx = (c0 + c1) / 2;
       const my = (r0 + r1) / 2;
-      poly(
-        [P(mx - 0.5, my, 0), P(mx, my - 0.5, 0), P(mx + 0.5, my, 0), P(mx, my + 0.5, 0)],
-        lit ? "#d8b46a" : "#a88a52",
-      );
+      flat(mx - 0.32, my - 0.32, mx + 0.32, my + 0.32, 0, lit ? "#ffb199" : "#f4977d", OUTLINE);
+      flat(mx - 0.12, my - 0.12, mx + 0.12, my + 0.12, 0, "#fff0c2");
       // fringe along the two short edges
       g.strokeStyle = "#cdbf9a";
       g.lineWidth = 1;
@@ -451,8 +452,8 @@
         const a = P(t, r1, 0);
         const b = P(t, r1 + 0.08, 0);
         g.beginPath();
-        g.moveTo(q(a.x), q(a.y));
-        g.lineTo(q(b.x), q(b.y));
+        g.moveTo(a.x, a.y);
+        g.lineTo(b.x, b.y);
         g.stroke();
       }
     }
@@ -472,7 +473,7 @@
         if (a.desk === id && a.state === "working" && !a.moving) return true;
       return false;
     };
-    const LEG = "#4a3624";
+    const LEG = "#3d5a80";
     const GREEN = "#3f8a5c";
 
     /** swivel chair: a star base on casters, a cushion, arm rests and a back (drawn
@@ -506,9 +507,20 @@
 
     function screenLines(plane, x0, x1, z0, z1, working, now) {
       const tick = Math.floor(now / 260);
-      yface(plane, x0, x1, z0, z1, working ? "#0f2a1e" : "#1c2438");
+      yface(plane, x0, x1, z0, z1, working ? "#0f2a1e" : "#3a4a6b");
       if (!working) {
-        yface(plane, x0 + 0.04, x0 + 0.04 + (x1 - x0) * 0.4, z1 - 3, z1 - 2, "#3b4a6e");
+        // asleep: a slate screen with a diagonal sheen
+        const w = x1 - x0;
+        poly(
+          [
+            P(x0 + w * 0.12, plane, z1),
+            P(x0 + w * 0.32, plane, z1),
+            P(x0 + w * 0.12, plane, z0 + (z1 - z0) * 0.3),
+            P(x0, plane, z0 + (z1 - z0) * 0.3),
+            P(x0, plane, z1 - 2),
+          ],
+          "rgba(255,255,255,0.14)",
+        );
         return;
       }
       const rows = 4;
@@ -530,8 +542,9 @@
     function drawDesk(d, glow, now, idx) {
       const c = d.deskC;
       const r = d.deskR;
-      const x0 = c - 0.3;
-      const x1 = c + 1.3;
+      const nook = isNook(d);
+      const x0 = nook ? c + 0.07 : c - 0.3;
+      const x1 = nook ? c + 0.93 : c + 1.3;
       const y0 = r + 0.06;
       const y1 = r + 0.94;
       const zt = 22; // the top surface
@@ -543,11 +556,12 @@
         [x1 - 0.1, y1 - 0.1],
       ])
         box(lx, ly, lx + 0.08, ly + 0.08, 0, zt - 4, LEG, null);
-      box(x1 - 0.5, y0 + 0.06, x1 - 0.04, y1 - 0.06, 0, zt - 3, shade(WOOD, -24));
-      for (const z of [11, 3]) {
-        yface(y1 - 0.06, x1 - 0.46, x1 - 0.08, z, z + 6, shade(WOOD, -50));
-        yface(y1 - 0.06, x1 - 0.34, x1 - 0.2, z + 3, z + 4, "#c9b48a");
-      }
+      if (!nook) box(x1 - 0.5, y0 + 0.06, x1 - 0.04, y1 - 0.06, 0, zt - 3, shade(WOOD, -24));
+      if (!nook)
+        for (const z of [11, 3]) {
+          yface(y1 - 0.06, x1 - 0.46, x1 - 0.08, z, z + 6, shade(WOOD, -50));
+          yface(y1 - 0.06, x1 - 0.34, x1 - 0.2, z + 3, z + 4, "#c9b48a");
+        }
       box(x0, y0, x1, y1, zt - 4, zt, WOOD);
       flat(x0 + 0.03, y0 + 0.03, x1 - 0.03, y1 - 0.03, zt, shade(WOOD, 10));
       const up = d.face === "up";
@@ -555,7 +569,7 @@
       // monitor on the far side: bezel, stand, screen
       const my = up ? r + 0.22 : r + 0.7;
       box(cx - 0.08, my + 0.02, cx + 0.08, my + 0.08, zt, zt + 3, "#2a2d36", null);
-      box(cx - 0.3, my, cx + 0.3, my + 0.1, zt + 2, zt + 18, "#1c1f27");
+      box(cx - 0.3, my, cx + 0.3, my + 0.1, zt + 2, zt + 18, "#2f3545");
       if (up) screenLines(my + 0.1, cx - 0.26, cx + 0.26, zt + 4, zt + 16, glow, now);
       else {
         yface(my + 0.1, cx - 0.06, cx + 0.06, zt + 7, zt + 11, "#2f3440"); // the back of the shell
@@ -567,6 +581,7 @@
       box(cx + 0.28, ky + 0.02, cx + 0.37, ky + 0.11, zt, zt + 1.5, "#8b93a3", null);
       box(x0 + 0.34, y0 + 0.1, x0 + 0.46, y0 + 0.22, zt, zt + 6, "#e8e0cf", null);
       flat(x0 + 0.35, y0 + 0.11, x0 + 0.45, y0 + 0.21, zt + 6, "#6b4a33");
+      if (nook) return; // the nook has its own lamp, and no room for papers
       flat(x1 - 0.95, y1 - 0.4, x1 - 0.75, y1 - 0.12, zt + 0.4, "#f1ede2");
       flat(x1 - 0.9, y1 - 0.36, x1 - 0.7, y1 - 0.08, zt + 1, "#e4dfd0");
       box(x0 + 0.5, y1 - 0.34, x0 + 0.72, y1 - 0.14, zt, zt + 1.6, "#3b5f8a", null); // a notebook
@@ -575,6 +590,71 @@
         box(x0 + 0.1, y1 - 0.24, x0 + 0.22, y1 - 0.12, zt, zt + 1, "#2a2d36", null);
         box(x0 + 0.15, y1 - 0.19, x0 + 0.17, y1 - 0.17, zt + 1, zt + 13, "#2a2d36", null);
         flat(x0 + 0.08, y1 - 0.28, x0 + 0.3, y1 - 0.08, zt + 13, glow ? "#fde68a" : "#d8d2b8");
+      }
+    }
+
+    /** a desk facing the north wall it touches sits in a built-in wooden nook */
+    const isNook = (d) => d.face === "up" && grid[d.deskR - 1]?.[d.deskC] === "#";
+    const NOOK_H = 50;
+    const NOOK_D = 0.55; // side panels: half deep, so the desk inside stays in view
+    const NOOK_WOOD = "#b07548";
+    /** the nook behind the desk: back panel and left side */
+    function drawNookBack(d) {
+      const c = d.deskC;
+      const r = d.deskR;
+      box(c, r, c + 1, r + 0.05, 0, NOOK_H, "#e6c99a");
+      for (const x of [c + 0.25, c + 0.5, c + 0.75])
+        yface(r + 0.05, x, x + 0.015, 2, NOOK_H - 6, "#d2b07c"); // slats
+      box(c, r, c + 0.05, r + NOOK_D, 0, NOOK_H, NOOK_WOOD);
+    }
+    /** the nook in front of the desk: right side, top shelf, a wall lamp */
+    function drawNookFront(d, glow) {
+      const c = d.deskC;
+      const r = d.deskR;
+      box(c + 0.95, r, c + 1, r + NOOK_D, 0, NOOK_H, NOOK_WOOD);
+      box(c + 0.05, r + 0.05, c + 0.95, r + 0.4, NOOK_H - 4, NOOK_H, NOOK_WOOD);
+      // two books and a small plant on the shelf
+      box(c + 0.14, r + 0.12, c + 0.22, r + 0.32, NOOK_H, NOOK_H + 7, "#3b5f8a", null);
+      box(c + 0.23, r + 0.12, c + 0.3, r + 0.32, NOOK_H, NOOK_H + 6, "#ee6c4d", null);
+      box(c + 0.7, r + 0.15, c + 0.82, r + 0.27, NOOK_H, NOOK_H + 4, "#8b5237", null);
+      blob(c + 0.76, r + 0.21, NOOK_H + 8, 4, "#3f8a5c");
+      // the lamp under the shelf, lit while someone sits here
+      box(c + 0.42, r + 0.06, c + 0.58, r + 0.3, NOOK_H - 9, NOOK_H - 4, "#2a2d36", null);
+      flat(c + 0.44, r + 0.1, c + 0.56, r + 0.28, NOOK_H - 9.2, glow ? "#fde68a" : "#8a8170");
+    }
+    /** a kitchen island w×h tiles: cabinets, a stone worktop, stools on the near side */
+    function drawIsland(p) {
+      const x0 = p.c + 0.08;
+      const x1 = p.c + p.w - 0.08;
+      const y0 = p.r + 0.15;
+      const y1 = p.r + p.h - 0.15;
+      const zt = 22;
+      box(x0 + 0.06, y0 + 0.06, x1 - 0.06, y1 - 0.06, 0, zt, "#5f8f7a");
+      for (let i = 0; i < p.w * 2; i++) {
+        const a = x0 + 0.1 + ((x1 - x0 - 0.2) * i) / (p.w * 2);
+        const b = a + (x1 - x0 - 0.2) / (p.w * 2) - 0.04;
+        yface(y1 - 0.06, a, b, 3, zt - 3, shade("#5f8f7a", -4)); // cabinet doors
+        yface(y1 - 0.06, b - 0.1, b - 0.06, zt - 8, zt - 6, "#2a2d36"); // handles
+      }
+      box(x0, y0, x1, y1, zt, zt + 3, "#e8e4da");
+      // a fruit bowl, two mugs, a laptop
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2;
+      box(mx - 0.16, my - 0.14, mx + 0.16, my + 0.14, zt + 3, zt + 6, "#f1ede2");
+      blob(mx - 0.06, my - 0.02, zt + 8, 3, "#f59e0b");
+      blob(mx + 0.06, my + 0.02, zt + 8, 3, "#ef4444");
+      blob(mx, my + 0.06, zt + 9, 3, "#84cc16");
+      for (const x of [x0 + 0.25, x1 - 0.35]) {
+        box(x, y0 + 0.2, x + 0.1, y0 + 0.3, zt + 3, zt + 9, "#e8e0cf", null);
+        flat(x + 0.01, y0 + 0.21, x + 0.09, y0 + 0.29, zt + 9, "#6b4a33");
+      }
+      // stools tucked under the near edge
+      for (let i = 0; i < p.w; i++) {
+        const sx = p.c + i + 0.5;
+        const sy = y1 + 0.08;
+        box(sx - 0.03, sy - 0.03, sx + 0.03, sy + 0.03, 0, 15, "#2a2d36", null);
+        box(sx - 0.14, sy - 0.14, sx + 0.14, sy + 0.14, 2, 3, "#2a2d36", null);
+        box(sx - 0.16, sy - 0.16, sx + 0.16, sy + 0.16, 15, 18, "#e07a3f");
       }
     }
 
@@ -625,40 +705,81 @@
       const t = (now / 900) % 1;
       blob(c + 0.5, r + 0.5, 20 + t * 12, 1.2, "rgba(255,255,255,0.8)");
     }
+    /** Drawing helpers in a prop's own frame: u runs along its front, v towards it (both
+     *  0..1 across the tile). The front looks south (+y, the default) or east (+x): the
+     *  two sides the camera sees, so a prop against the west wall can face the room. */
+    function frame(c, r, face) {
+      const east = face === "east";
+      const X = (u, v) => (east ? c + v : c + u);
+      const Y = (u, v) => (east ? r + u : r + v);
+      const rect = (u0, v0, u1, v1) => [
+        Math.min(X(u0, v0), X(u1, v1)),
+        Math.min(Y(u0, v0), Y(u1, v1)),
+        Math.max(X(u0, v0), X(u1, v1)),
+        Math.max(Y(u0, v0), Y(u1, v1)),
+      ];
+      return {
+        box: (u0, v0, u1, v1, z0, z1, col, ink) => box(...rect(u0, v0, u1, v1), z0, z1, col, ink),
+        flat: (u0, v0, u1, v1, z, col) => flat(...rect(u0, v0, u1, v1), z, col),
+        front: (v, u0, u1, z0, z1, col) =>
+          east
+            ? xface(c + v, r + u0, r + u1, z0, z1, col)
+            : yface(r + v, c + u0, c + u1, z0, z1, col),
+        blob: (u, v, z, rad, col) => blob(X(u, v), Y(u, v), z, rad, col),
+      };
+    }
+
     function drawSnack() {
-      const c = SNACK.c;
-      const r = SNACK.r;
-      box(c + 0.14, r + 0.2, c + 0.86, r + 0.8, 0, 42, "#5a4a7a");
-      yface(r + 0.8, c + 0.22, c + 0.78, 12, 38, "#1a1420");
+      const F = frame(SNACK.c, SNACK.r, SNACK.face);
+      F.box(0.14, 0.2, 0.86, 0.8, 0, 42, "#7a5fb0");
+      F.front(0.8, 0.22, 0.78, 12, 38, "#1a1420");
       const cols = ["#f87171", "#fbbf24", "#60a5fa", "#4ade80", "#f9a8d4"];
       for (let row = 0; row < 3; row++)
         for (let i = 0; i < 4; i++)
-          yface(
-            r + 0.8,
-            c + 0.26 + i * 0.11,
-            c + 0.33 + i * 0.11,
+          F.front(
+            0.8,
+            0.26 + i * 0.11,
+            0.33 + i * 0.11,
             17 + row * 7,
             21 + row * 7,
             cols[(i + row * 2) % cols.length],
           );
-      yface(r + 0.8, c + 0.22, c + 0.78, 38, 41, "#fbbf24");
-      yface(r + 0.8, c + 0.3, c + 0.7, 4, 9, "#2b2740");
+      F.front(0.8, 0.22, 0.78, 38, 41, "#fbbf24");
+      F.front(0.8, 0.3, 0.7, 4, 9, "#2b2740");
     }
     const SPINES = ["#b3543f", "#4f7db3", "#5fa06a", "#b5793a", "#8a6bb3", "#c9a24a"];
     function drawShelf(s) {
       const c = s.c;
       const r = s.r;
-      box(c + 0.1, r + 0.04, c + 0.9, r + 0.96, 0, 40, "#6b4a33");
+      box(c, r + 0.04, c + 0.42, r + 0.96, 0, 40, "#b07548"); // shallow, against the wall
       // the books face the room (west); mirror them onto the visible east side as well
+      xface(c + 0.42, r + 0.1, r + 0.9, 3, 38, "#6e4429"); // the dark inside of the case
       for (let row = 0; row < 3; row++) {
-        xface(c + 0.9, r + 0.08, r + 0.92, 4 + row * 12, 5 + row * 12, "#4a3322");
+        const z = 4 + row * 12;
+        xface(c + 0.42, r + 0.06, r + 0.94, z - 1, z, "#c98a5a"); // the shelf board
+        const gap = (row + r) % 6; // one book missing per shelf
         for (let i = 0; i < 6; i++) {
-          const y0 = r + 0.1 + i * 0.13;
-          const h = 7 - ((i + row + r) % 3);
-          xface(c + 0.9, y0, y0 + 0.1, 5 + row * 12, 5 + row * 12 + h, SPINES[(i + row + r) % 6]);
+          if (i === gap) continue;
+          const y0 = r + 0.12 + i * 0.125;
+          const h = 9 - ((i * 2 + row + r) % 4);
+          xface(c + 0.42, y0, y0 + 0.1, z, z + h, SPINES[(i + row + r) % 6]);
+          xface(c + 0.42, y0 + 0.02, y0 + 0.08, z + h - 3, z + h - 2, "rgba(255,255,255,0.45)"); // label
+        }
+        if (gap < 5) {
+          // the neighbour leans into the gap
+          const y0 = r + 0.12 + gap * 0.125;
+          poly(
+            [
+              P(c + 0.42, y0 + 0.02, z),
+              P(c + 0.42, y0 + 0.11, z),
+              P(c + 0.42, y0 + 0.2, z + 7),
+              P(c + 0.42, y0 + 0.11, z + 7),
+            ],
+            SPINES[(gap + 3) % 6],
+          );
         }
       }
-      if (r === LIBRARY_SHELVES[0].r) blob(c + 0.5, r + 0.5, 44, 3, "#58a878"); // a small plant on top
+      if (r === LIBRARY_SHELVES[0].r) blob(c + 0.21, r + 0.5, 44, 3, "#58a878"); // a small plant on top
     }
     /** a sofa seen from the front (facing the viewer), two tiles wide */
     function drawSofa(p) {
@@ -675,6 +796,80 @@
       box(x1 - 0.22, y0 + 0.28, x1, y1, 7, 17, "#9a3a4a");
       box(x0 + 0.3, y0 + 0.34, x0 + 0.52, y0 + 0.56, 11, 20, "#3fa6a0"); // a cushion
     }
+    /** a plain rug under the lounge, w×h tiles */
+    function drawRug(p) {
+      const x0 = p.c + 0.1;
+      const y0 = p.r + 0.1;
+      const x1 = p.c + p.w - 0.1;
+      const y1 = p.r + p.h - 0.1;
+      flat(x0, y0, x1, y1, 0, "#2f7f7a", OUTLINE);
+      flat(x0 + 0.14, y0 + 0.14, x1 - 0.14, y1 - 0.14, 0, "#3fa6a0");
+      for (let x = x0 + 0.4; x < x1 - 0.3; x += 0.4)
+        flat(x, y0 + 0.24, x + 0.06, y1 - 0.24, 0, "rgba(255,255,255,0.18)"); // a stripe weave
+    }
+    /** a low round coffee table with a book and a mug */
+    function drawCoffeeTable(p) {
+      const cx = p.c + 0.5;
+      const cy = p.r + 0.5;
+      box(cx - 0.05, cy - 0.05, cx + 0.05, cy + 0.05, 0, 8, "#2a2d36", null);
+      const top = P(cx, cy, 9);
+      g.beginPath();
+      g.ellipse(top.x, top.y + 1.5, 21, 10.5, 0, 0, Math.PI * 2);
+      g.fillStyle = shade(WOOD, -30);
+      g.fill();
+      g.beginPath();
+      g.ellipse(top.x, top.y, 21, 10.5, 0, 0, Math.PI * 2);
+      g.fillStyle = "#e8d2a8";
+      g.fill();
+      g.strokeStyle = OUTLINE;
+      g.lineWidth = LINE;
+      g.stroke();
+      box(cx - 0.2, cy - 0.1, cx + 0.06, cy + 0.12, 9, 10.5, "#ee6c4d", null);
+      box(cx + 0.12, cy - 0.12, cx + 0.22, cy - 0.02, 9, 14, "#f1ede2", null);
+    }
+    /** a floor lamp: a weighted base, a thin pole, a fabric shade */
+    function drawFloorLamp(p) {
+      const cx = p.c + 0.5;
+      const cy = p.r + 0.5;
+      box(cx - 0.14, cy - 0.14, cx + 0.14, cy + 0.14, 0, 2, "#2a2d36");
+      box(cx - 0.02, cy - 0.02, cx + 0.02, cy + 0.02, 2, 46, "#2a2d36", null);
+      box(cx - 0.18, cy - 0.18, cx + 0.18, cy + 0.18, 46, 58, "#f6e7c1");
+      flat(cx - 0.12, cy - 0.12, cx + 0.12, cy + 0.12, 58, "#fde68a");
+    }
+    /** a coat stand by the door: a pole on a cross base, two coats and a hat */
+    function drawCoatRack(p) {
+      const cx = p.c + 0.5;
+      const cy = p.r + 0.5;
+      flat(cx - 0.22, cy - 0.03, cx + 0.22, cy + 0.03, 1, "#2a2d36");
+      flat(cx - 0.03, cy - 0.22, cx + 0.03, cy + 0.22, 1, "#2a2d36");
+      box(cx - 0.03, cy - 0.03, cx + 0.03, cy + 0.03, 0, 54, "#6b4a33", null);
+      // coats hang from hooks on the two sides the camera sees
+      box(cx - 0.2, cy + 0.04, cx + 0.06, cy + 0.14, 24, 48, "#3d5a80");
+      box(cx + 0.04, cy - 0.18, cx + 0.14, cy + 0.06, 28, 50, "#d8604f");
+      blob(cx, cy, 57, 6, "#2a2d36"); // a hat on top
+      blob(cx, cy, 55, 9, shade("#2a2d36", 10));
+    }
+    /** a printer on a low stand: paper in, paper out, a status light */
+    function drawPrinter(p, now) {
+      const x0 = p.c + 0.14;
+      const x1 = p.c + 0.86;
+      const y0 = p.r + 0.12;
+      const y1 = p.r + 0.82;
+      box(x0, y0, x1, y1, 0, 14, "#5b6275");
+      yface(y1, x0 + 0.1, x1 - 0.1, 4, 10, "#4a5062"); // the stand's paper drawer
+      box(x0 + 0.04, y0 + 0.04, x1 - 0.04, y1 - 0.04, 14, 28, "#e4e6ea");
+      flat(x0 + 0.1, y0 + 0.1, x1 - 0.3, y1 - 0.2, 28, "#c9ced6"); // the scanner lid
+      box(x0 + 0.14, y0 + 0.08, x1 - 0.14, y0 + 0.16, 28, 34, "#f8f8f4", null); // paper in
+      flat(x0 + 0.16, y1 - 0.2, x1 - 0.16, y1 + 0.04, 19, "#f8f8f4"); // a printout
+      yface(
+        y1 - 0.04,
+        x1 - 0.2,
+        x1 - 0.14,
+        22,
+        24,
+        Math.floor(now / 900) % 2 ? "#4ade80" : "#16a34a",
+      );
+    }
     /** a filing cabinet: three drawers with handles */
     function drawCabinet(p) {
       box(p.c + 0.18, p.r + 0.2, p.c + 0.82, p.r + 0.8, 0, 32, "#8a929e");
@@ -686,32 +881,34 @@
       flat(p.c + 0.3, p.r + 0.34, p.c + 0.55, p.r + 0.55, 32.4, "#f1ede2"); // some papers
     }
     function drawFridge(p) {
-      box(p.c + 0.12, p.r + 0.14, p.c + 0.88, p.r + 0.86, 0, 46, "#d9dde4");
-      yface(p.r + 0.86, p.c + 0.12, p.c + 0.88, 26, 27, "#8a929e"); // the door split
-      yface(p.r + 0.86, p.c + 0.7, p.c + 0.76, 29, 40, "#8a929e"); // handles
-      yface(p.r + 0.86, p.c + 0.7, p.c + 0.76, 12, 22, "#8a929e");
-      yface(p.r + 0.86, p.c + 0.22, p.c + 0.38, 34, 42, "#fbbf24"); // a note
-      yface(p.r + 0.86, p.c + 0.42, p.c + 0.54, 30, 36, "#f87171"); // a magnet
-      flat(p.c + 0.18, p.r + 0.2, p.c + 0.82, p.r + 0.8, 46, "#eef0f4");
+      const F = frame(p.c, p.r, p.face);
+      F.box(0.12, 0.14, 0.88, 0.86, 0, 46, "#d9dde4");
+      F.front(0.86, 0.12, 0.88, 26, 27, "#8a929e"); // the door split
+      F.front(0.86, 0.7, 0.76, 29, 40, "#8a929e"); // handles
+      F.front(0.86, 0.7, 0.76, 12, 22, "#8a929e");
+      F.front(0.86, 0.22, 0.38, 34, 42, "#fbbf24"); // a note
+      F.front(0.86, 0.42, 0.54, 30, 36, "#f87171"); // a magnet
+      F.flat(0.18, 0.2, 0.82, 0.8, 46, "#eef0f4");
     }
     /** a kitchenette counter: worktop, sink with a tap, a microwave */
     function drawCounter(p, now) {
-      const x0 = p.c + 0.02;
-      const x1 = p.c + 0.98;
-      const y0 = p.r + 0.1;
-      const y1 = p.r + 0.9;
-      box(x0, y0, x1, y1, 0, 15, "#c9b48a");
-      yface(y1, x0 + 0.06, x1 - 0.06, 2, 13, "#b09c74");
-      yface(y1, x0 + 0.44, x0 + 0.56, 9, 10, "#6b4a33");
-      flat(x0 - 0.01, y0 - 0.01, x1 + 0.01, y1 + 0.01, 15, "#e8e4da");
-      flat(x0 + 0.1, y0 + 0.22, x0 + 0.42, y1 - 0.22, 15, "#7d8794"); // sink
-      box(x0 + 0.24, y0 + 0.08, x0 + 0.3, y0 + 0.16, 15, 24, "#aeb4c0", null); // tap
-      box(x0 + 0.52, y0 + 0.12, x1 - 0.06, y0 + 0.62, 15, 27, "#aeb4c0"); // microwave
-      yface(y0 + 0.62, x0 + 0.56, x0 + 0.76, 17, 25, "#1c1f27");
-      yface(
-        y0 + 0.62,
-        x0 + 0.8,
-        x0 + 0.86,
+      const F = frame(p.c, p.r, p.face);
+      const u0 = 0.02;
+      const u1 = 0.98;
+      const v0 = 0.1;
+      const v1 = 0.9;
+      F.box(u0, v0, u1, v1, 0, 15, "#c9b48a");
+      F.front(v1, u0 + 0.06, u1 - 0.06, 2, 13, "#b09c74");
+      F.front(v1, u0 + 0.44, u0 + 0.56, 9, 10, "#6b4a33");
+      F.flat(u0 - 0.01, v0 - 0.01, u1 + 0.01, v1 + 0.01, 15, "#e8e4da");
+      F.flat(u0 + 0.1, v0 + 0.22, u0 + 0.42, v1 - 0.22, 15, "#7d8794"); // sink
+      F.box(u0 + 0.24, v0 + 0.08, u0 + 0.3, v0 + 0.16, 15, 24, "#aeb4c0", null); // tap
+      F.box(u0 + 0.52, v0 + 0.12, u1 - 0.06, v0 + 0.62, 15, 27, "#aeb4c0"); // microwave
+      F.front(v0 + 0.62, u0 + 0.56, u0 + 0.76, 17, 25, "#1c1f27");
+      F.front(
+        v0 + 0.62,
+        u0 + 0.8,
+        u0 + 0.86,
         17,
         25,
         Math.floor(now / 500) % 2 ? "#4ade80" : "#2a2d36",
@@ -725,30 +922,25 @@
       blob(p.c + 0.45, p.r + 0.4, 15, 6, shade(col, 22));
     }
     function drawBin(p) {
-      box(p.c + 0.3, p.r + 0.3, p.c + 0.7, p.r + 0.7, 0, 13, "#8a929e");
+      box(p.c + 0.3, p.r + 0.3, p.c + 0.7, p.r + 0.7, 0, 13, LEG);
       flat(p.c + 0.34, p.r + 0.34, p.c + 0.66, p.r + 0.66, 13, "#2f3540");
       flat(p.c + 0.4, p.r + 0.4, p.c + 0.5, p.r + 0.5, 14, "#f1ede2"); // a crumpled paper
     }
     let breakOn = false; // someone is on a break: the coffee machine steams
     function drawCoffee(p, now) {
-      box(p.c + 0.22, p.r + 0.25, p.c + 0.78, p.r + 0.75, 0, 20, "#3c4150");
-      yface(p.r + 0.75, p.c + 0.3, p.c + 0.7, 5, 13, "#1a1d24");
-      yface(p.r + 0.75, p.c + 0.38, p.c + 0.62, 13, 17, "#2a2d36");
-      yface(
-        p.r + 0.75,
-        p.c + 0.64,
-        p.c + 0.7,
-        15,
-        17,
-        Math.floor(now / 700) % 2 ? "#f87171" : "#fbbf24",
-      );
-      box(p.c + 0.42, p.r + 0.62, p.c + 0.58, p.r + 0.72, 5, 9, "#e8e0cf", null);
+      const F = frame(p.c, p.r, p.face);
+      F.box(0.22, 0.25, 0.78, 0.75, 0, 20, "#d9534f");
+      F.flat(0.26, 0.29, 0.74, 0.71, 20, "#d7dbe2"); // steel top
+      F.front(0.75, 0.3, 0.7, 5, 13, "#1a1d24");
+      F.front(0.75, 0.38, 0.62, 13, 17, "#2a2d36");
+      F.front(0.75, 0.64, 0.7, 15, 17, Math.floor(now / 700) % 2 ? "#f87171" : "#fbbf24");
+      F.box(0.42, 0.62, 0.58, 0.72, 5, 9, "#e8e0cf", null);
       if (breakOn)
         for (let i = 0; i < 3; i++) {
           const t = (now / 1400 + i / 3) % 1;
-          blob(
-            p.c + 0.5 + Math.sin(t * 7 + i) * 0.04,
-            p.r + 0.5,
+          F.blob(
+            0.5 + Math.sin(t * 7 + i) * 0.04,
+            0.5,
             22 + t * 16,
             2.2,
             `rgba(255,255,255,${0.5 * (1 - t)})`,
@@ -780,27 +972,102 @@
         yface(y0 + 0.26, x0 + 0.18, x0 + 0.46, zt + 3, zt + 10, "#2b3550");
       box(x1 - 0.36, y1 - 0.4, x1 - 0.24, y1 - 0.28, zt, zt + 5, "#e8e0cf", null);
     }
+    /** a free desk: its footprint and chair spot outlined on the floor, waiting for a hire */
+    function drawDeskSpot(d) {
+      const y0 = Math.min(d.deskR, d.seatR) + 0.1;
+      const y1 = Math.max(d.deskR, d.seatR) + 0.9;
+      g.save();
+      g.setLineDash([4, 4]);
+      flat(d.deskC - 0.25, y0, d.deskC + 1.25, y1, 0, "rgba(38,42,54,0.05)", "rgba(38,42,54,0.3)");
+      g.restore();
+    }
+
+    /** the requests tray by the door: a sheet on it for each open request */
+    function drawInbox(open) {
+      const { c, r } = INBOX;
+      box(c + 0.38, r + 0.38, c + 0.62, r + 0.62, 0, 14, LEG); // post
+      box(c + 0.18, r + 0.22, c + 0.82, r + 0.78, 14, 18, "#e9dcb8"); // tray
+      for (let i = 0; i < Math.min(open, 6); i++) {
+        const o = (i % 2) * 0.05;
+        flat(
+          c + 0.26 + o,
+          r + 0.3 - o,
+          c + 0.74 + o,
+          r + 0.7 - o,
+          18.6 + i * 1.3,
+          "#fffdf5",
+          OUTLINE,
+        );
+      }
+      if (open) box(c + 0.7, r + 0.3, c + 0.76, r + 0.36, 18, 30, "#ee6c4d", null); // a flag up
+    }
+
+    /** height of the wall on a tile, 0 where there is none */
+    function wallH(c, r) {
+      const ch = grid[r]?.[c];
+      if (ch !== "#" && ch !== "w") return 0;
+      if (r === 0 || c === 0) return WALL_H;
+      return r === ROWS - 1 || c === COLS - 1 ? 6 : 14;
+    }
+    const WALL_T = 0.3; // wall thickness, in tiles
+    /** the wall's footprint on its tile: a thin slab whose inner face stays on the room's
+     *  edge (x = 1 / y = 1 at the back, x = COLS-1 / y = ROWS-1 at the front), running on
+     *  to the tile edge wherever the wall continues into a neighbour */
+    function wallExtent(c, r) {
+      const mid = (i, last) => (i === 0 ? 1 - WALL_T / 2 : i === last ? i + WALL_T / 2 : i + 0.5);
+      const mx = mid(c, COLS - 1);
+      const my = mid(r, ROWS - 1);
+      return {
+        x0: wallH(c - 1, r) ? c : mx - WALL_T / 2,
+        x1: wallH(c + 1, r) ? c + 1 : mx + WALL_T / 2,
+        y0: wallH(c, r - 1) ? r : my - WALL_T / 2,
+        y1: wallH(c, r + 1) ? r + 1 : my + WALL_T / 2,
+      };
+    }
     function drawWallTile(c, r, ch) {
       const back = r === 0 || c === 0;
-      const front = r === ROWS - 1 || c === COLS - 1;
-      const h = back ? WALL_H : front ? 6 : 14;
-      box(c, r, c + 1, r + 1, 0, h, back ? WALL_BACK : WALL_LOW, "rgba(12,14,20,0.35)");
+      const h = wallH(c, r);
+      const { x0, x1, y0, y1 } = wallExtent(c, r);
+      box(x0, y0, x1, y1, 0, h, back ? WALL_BACK : WALL_LOW, null);
+      // ink only the outline of the whole wall: edges where it does not run on into a
+      // neighbouring wall tile of the same height, so a run reads as one solid
+      const same = (dc, dr) => wallH(c + dc, r + dr) === h;
+      const n = same(0, -1);
+      const sth = same(0, 1);
+      const w = same(-1, 0);
+      const e = same(1, 0);
+      const lines = [];
+      if (!n) lines.push([P(x0, y0, h), P(x1, y0, h)]);
+      if (!e) lines.push([P(x1, y0, h), P(x1, y1, h)], [P(x1, y0, 0), P(x1, y1, 0)]);
+      if (!sth) lines.push([P(x1, y1, h), P(x0, y1, h)], [P(x0, y1, 0), P(x1, y1, 0)]);
+      if (!w) lines.push([P(x0, y1, h), P(x0, y0, h)]);
+      if (!sth && !e) lines.push([P(x1, y1, 0), P(x1, y1, h)]); // the outer corner
+      if (!sth && !w) lines.push([P(x0, y1, 0), P(x0, y1, h)]); // where a run ends
+      if (!e && !n) lines.push([P(x1, y0, 0), P(x1, y0, h)]);
       if (back) {
         // wainscot, crown moulding and wallpaper stripes on the inner faces
         const face =
           r === 0
-            ? (a, b, z0, z1, col) => yface(1, c + a, c + b, z0, z1, col)
-            : (a, b, z0, z1, col) => xface(1, r + a, r + b, z0, z1, col);
+            ? (a, b, z0, z1, col) => yface(1, x0 + a * (x1 - x0), x0 + b * (x1 - x0), z0, z1, col)
+            : (a, b, z0, z1, col) => xface(1, y0 + a * (y1 - y0), y0 + b * (y1 - y0), z0, z1, col);
         if (r === 0 || c === 0) {
           const rr = r === 0 ? 0 : 1; // west wall is the darker, right-hand face
           const sh = (col) => (rr ? shade(col, -22) : col);
-          face(0, 1, 0, 18, sh("#454c60"));
-          face(0, 1, 18, 20, sh("#6b7690"));
-          face(0, 1, 0, 4, sh("#323847"));
-          face(0, 1, WALL_H - 4, WALL_H, sh("#7b86a2"));
-          for (const o of [0.25, 0.5, 0.75]) face(o, o + 0.03, 21, WALL_H - 5, sh("#626d88"));
+          face(0, 1, 0, 18, sh("#f6e3b4"));
+          face(0, 1, 18, 20, sh("#e07a3f"));
+          face(0, 1, 0, 4, sh("#3d5a80"));
+          face(0, 1, WALL_H - 4, WALL_H, sh("#fffaf0"));
+          for (const o of [0.25, 0.5, 0.75]) face(o, o + 0.03, 21, WALL_H - 5, sh("#f4e6c6"));
         }
-      } else if (ch === "w") flat(c, r, c + 1, r + 1, h, shade(WALL_LOW, 18));
+      } else if (ch === "w") flat(x0, y0, x1, y1, h, shade(WALL_LOW, 18));
+      g.strokeStyle = OUTLINE;
+      g.lineWidth = LINE;
+      g.beginPath();
+      for (const [p0, p1] of lines) {
+        g.moveTo(p0.x, p0.y);
+        g.lineTo(p1.x, p1.y);
+      }
+      g.stroke();
     }
 
     /** window with sky (by the hour), curtains and a sill: on the north wall (plane
@@ -838,7 +1105,7 @@
       const hh = ((d.getHours() % 12) + d.getMinutes() / 60) / 12;
       const mm = d.getMinutes() / 60;
       g.save();
-      g.transform(1, 0.5, 0, 1, q(o.x), q(o.y));
+      g.transform(1, 0.5, 0, 1, o.x, o.y);
       g.translate(16, -40);
       g.fillStyle = "#3a3f4a";
       g.beginPath();
@@ -872,10 +1139,40 @@
     }
 
     /** an image hung on the north wall (plane y = 1) */
+    /** a framed picture on the north wall (plane y = 1): 0 = a landscape, 1 = colour blocks */
+    /** a framed print on the north wall (from col `c`) or the west wall (from row `c`) */
+    function drawPicture(c, w, variant, west = false) {
+      const x0 = c + 0.14;
+      const x1 = c + w - 0.14;
+      const z0 = 28;
+      const z1 = 48;
+      const at1 = (a, z) => (west ? P(1, a, z) : P(a, 1, z));
+      const face = (a, b, za, zb, fill, ink) =>
+        poly([at1(a, zb), at1(b, zb), at1(b, za), at1(a, za)], fill, ink);
+      face(x0, x1, z0, z1, "#8a5a3b", OUTLINE); // frame
+      face(x0 + 0.06, x1 - 0.06, z0 + 2, z1 - 2, "#fffaf0"); // mat
+      const a = x0 + 0.12;
+      const b = x1 - 0.12;
+      const lo = z0 + 4;
+      const hi = z1 - 4;
+      const at = (t) => a + (b - a) * t;
+      if (variant === 0) {
+        face(a, b, lo, hi, "#9fd3f0"); // sky
+        face(at(0.62), at(0.8), hi - 6, hi - 3, "#ffd166"); // the sun
+        face(a, b, lo, lo + 5, "#57cc99"); // hills
+        face(at(0.15), at(0.55), lo + 5, lo + 8, "#3f9a6e");
+      } else {
+        face(a, b, lo, hi, "#fff4dc");
+        face(a, at(0.45), lo, lo + 7, "#ee6c4d");
+        face(at(0.45), b, lo + 4, hi, "#3d5a80");
+        face(at(0.15), at(0.38), hi - 5, hi - 1, "#ffd166");
+      }
+    }
+
     function hangImage(img, c, w, zTop) {
       const o = P(c, 1, 0);
       g.save();
-      g.transform(1, 0.5, 0, 1, q(o.x), q(o.y));
+      g.transform(1, 0.5, 0, 1, o.x, o.y);
       g.imageSmoothingEnabled = false;
       g.drawImage(img, 0, -zTop, w * (TW / 2), img.height);
       g.restore();
@@ -887,7 +1184,7 @@
       const w = BOARD.cols * (TW / 2);
       const h = BOARD_TOP - BOARD_Z;
       g.save();
-      g.transform(1, 0.5, 0, 1, q(o.x), q(o.y));
+      g.transform(1, 0.5, 0, 1, o.x, o.y);
       g.fillStyle = "#3a3f4a";
       g.fillRect(0, -BOARD_TOP - 2, w, h + 4);
       g.fillStyle = "#e9e6da";
@@ -949,46 +1246,108 @@
 
     function ensure(a, id) {
       if (a.px !== undefined) {
-        if (a.reskin || a.sheetEpoch !== sprites.charEpoch()) {
-          if (a.reskin) a.sheetPal = palForModel(a.model);
-          a.reskin = false;
-          a.sheetEpoch = sprites.charEpoch();
-          a.sheet = buildCharSheet(a.sheetPal);
-        }
+        if (a.reskin) a.sheetPal = palForModel(a.model);
+        a.reskin = false;
         return;
       }
       a.sheetPal = palFor(id);
-      a.sheetEpoch = sprites.charEpoch();
-      a.sheet = buildCharSheet(a.sheetPal);
       behaviour.init(a, id);
     }
-    function frameFor(a, seated, now) {
-      const dir = a.facing === "up" ? "up" : a.facing === "down" ? "down" : "side";
-      let col;
-      if (seated && a.meetingUntil && now < a.meetingUntil) {
-        col = COL.sit; // at the meeting table: talking, not typing
-      } else if (seated) {
-        const toolActive = a.currentTool && now < (a.toolUntil || 0);
-        if (a.state === "working") {
-          col = toolActive && READ_TOOLS.test(a.currentTool) ? COL.sit : COL.type;
-        } else col = COL.sit;
-      } else if (a.moving) col = Math.floor(a.animT / 140) % 2 ? COL.walkA : COL.walkB;
-      else col = COL.idle;
-      return { sx: col * CW, sy: ROW[dir] * CH, flip: a.facing === "right" };
+    /** What the person is doing, and which way they face on screen. Grid down / right
+     *  come towards the viewer (face visible); right / up lean to the screen's right. */
+    function poseFor(a, seated, now) {
+      const front = a.facing === "down" || a.facing === "right";
+      const side = a.facing === "right" || a.facing === "up" ? 1 : -1;
+      const toolActive = a.currentTool && now < (a.toolUntil || 0);
+      const meeting = a.meetingUntil && now < a.meetingUntil;
+      const typing =
+        seated &&
+        !meeting &&
+        a.state === "working" &&
+        !(toolActive && READ_TOOLS.test(a.currentTool));
+      const step = a.moving ? (Math.floor(a.animT / 140) % 2 ? 1 : -1) : 0;
+      return { front, side, seated, typing, step };
+    }
+    /** A toon person on the foot point (x, y): every part a filled, inked shape. */
+    function drawPerson(x, y, pal, pose, now) {
+      const { front, side, seated, typing, step } = pose;
+      const part = (px, py, w, h, r, fill) => {
+        g.beginPath();
+        g.roundRect(x + px, y + py, w, h, r);
+        g.fillStyle = fill;
+        g.fill();
+        g.strokeStyle = OUTLINE;
+        g.lineWidth = LINE;
+        g.stroke();
+      };
+      const dy = seated ? 6 : 0; // sitting puts the body lower, on the chair
+      // legs: two while standing (one lifted per step), a lap when seated
+      if (seated) part(-7 + side * 2, -15, 14, 6, 3, pal.pants);
+      else
+        for (const s of [-1, 1]) {
+          const lift = step === s ? 2 : 0;
+          part(s * 3.5 - 2.5 + lift * side, -14 - lift, 5, 14, 2, pal.pants);
+          part(s * 3.5 - 3 + lift * side, -3 - lift, 6, 3, 1.5, pal.shoes);
+        }
+      // arms behind the body when seen from the front, in front of it from the back
+      const arms = () => {
+        for (const s of [-1, 1]) {
+          const swing = step * s * 2;
+          if (typing) {
+            const tap = Math.floor(now / 120 + (s > 0 ? 1 : 0)) % 2;
+            part(s * 8 - 2, -27 + dy, 4, 9, 2, pal.shirt);
+            part(s * 8 - 2, -19 + dy - tap, 4, 3.5, 1.5, pal.skin);
+          } else {
+            part(s * 10 - 2, -30 + dy + swing, 4, 13, 2, pal.shirt);
+            part(s * 10 - 2, -18 + dy + swing, 4, 3.5, 1.5, pal.skin);
+          }
+        }
+      };
+      if (front) arms();
+      // body, with its shaded side away from the light
+      part(-8, -32 + dy, 16, 19, 4, pal.shirt);
+      g.fillStyle = pal.shirtDk;
+      g.fillRect(x + 3.5, y - 30 + dy, 3.5, 15);
+      if (!front) arms();
+      // head, hair, eyes
+      const hx = x + side;
+      const hy = y - 41 + dy;
+      const circle = (cx, cy, r, fill) => {
+        g.beginPath();
+        g.arc(cx, cy, r, 0, Math.PI * 2);
+        g.fillStyle = fill;
+        g.fill();
+        g.strokeStyle = OUTLINE;
+        g.lineWidth = LINE;
+        g.stroke();
+      };
+      circle(hx, hy, 8.5, pal.skin);
+      if (!front) circle(hx, hy - 0.5, 8.8, pal.hair);
+      else {
+        // a cap of hair with the fringe swept towards the side they face
+        g.beginPath();
+        g.arc(hx, hy, 8.8, Math.PI, 0);
+        g.quadraticCurveTo(hx + side * 2, hy - 1, hx - side * 8.8, hy + 1);
+        g.closePath();
+        g.fillStyle = pal.hair;
+        g.fill();
+        g.stroke();
+        g.fillStyle = OUTLINE;
+        for (const ex of [-3, 3]) {
+          g.beginPath();
+          g.arc(hx + ex + side * 1.5, hy + 2, 1.2, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
     }
     function drawAgent(a, id, now) {
       const seated = behaviour.isSeated(a, now);
       const f = footOf(a);
       const bob = a.moving ? -Math.abs(Math.sin(a.animT / 90)) * 2 : 0;
-      const w = CW * SS;
-      const h = CH * SS;
-      const fr = frameFor(a, seated, now);
-      const x = q(f.x - w / 2);
-      const y = q(f.y - 26 * SS + bob + (seated ? 4 : 0));
       // shadow
       g.fillStyle = "rgba(0,0,0,0.3)";
       g.beginPath();
-      g.ellipse(q(f.x), q(f.y), 13, 6, 0, 0, Math.PI * 2);
+      g.ellipse(f.x, f.y, 13, 6, 0, 0, Math.PI * 2);
       g.fill();
       if (id === cam.followId || id === selectedId) {
         g.save();
@@ -996,29 +1355,23 @@
         g.setLineDash([4, 4]);
         g.lineWidth = 1.5;
         g.beginPath();
-        g.ellipse(q(f.x), q(f.y), 19, 9, 0, 0, Math.PI * 2);
+        g.ellipse(f.x, f.y, 19, 9, 0, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
-      g.imageSmoothingEnabled = false;
-      const onBreak = a.onBreak && !a.moving && !a.leaving;
-      if (fr.flip) {
-        g.save();
-        g.translate(x + w, 0);
-        g.scale(-1, 1);
-        g.drawImage(a.sheet, fr.sx, fr.sy, CW, CH, 0, y, w, h);
-        g.restore();
-      } else g.drawImage(a.sheet, fr.sx, fr.sy, CW, CH, x, y, w, h);
-      if (onBreak) {
+      const pose = poseFor(a, seated, now);
+      drawPerson(f.x, f.y + bob, a.sheetPal, pose, now);
+      if (a.onBreak && !a.moving && !a.leaving) {
         // a mug in hand, with a wisp of steam
-        const mx = q(f.x + 9);
-        const my = q(y + h * 0.58);
+        const mx = f.x + 9 * pose.side;
+        const my = f.y - 22;
         g.fillStyle = "#f1ede2";
-        g.fillRect(mx, my, 4, 5);
-        g.fillStyle = "#6b4a33";
-        g.fillRect(mx, my, 4, 1);
+        g.fillRect(mx - 2, my, 5, 6);
+        g.strokeStyle = OUTLINE;
+        g.lineWidth = LINE;
+        g.strokeRect(mx - 2, my, 5, 6);
         g.fillStyle = `rgba(255,255,255,${0.35 + 0.25 * Math.sin(now / 300)})`;
-        g.fillRect(mx + 1, my - 3 - (Math.floor(now / 400) % 2) * 2, 1, 2);
+        g.fillRect(mx, my - 4 - (Math.floor(now / 400) % 2) * 2, 1.5, 3);
       }
     }
     function overlay(a, id, now) {
@@ -1071,7 +1424,7 @@
         g.globalAlpha = Math.max(0, Math.min(1, (p.life / p.max) * 2)) * p.alpha;
         g.fillStyle = hex(p.color);
         const sz = p.size > 4 ? 4 : 2;
-        g.fillRect(q(p.x), q(p.y), sz, sz);
+        g.fillRect(p.x, p.y, sz, sz);
       }
       g.globalAlpha = 1;
     }
@@ -1095,8 +1448,12 @@
         if (!deskWorking(agents, id)) continue;
         const d = DESKS[id];
         pool(d.deskC + 0.5, d.deskR + 0.5, 24, 64, "110,231,183", 0.3 * k); // the monitor
-        if (idx % 2 === 0) pool(d.deskC - 0.05, d.deskR + 0.75, 34, 50, "253,224,138", 0.34 * k); // the lamp
+        if (isNook(d)) pool(d.deskC + 0.5, d.deskR + 0.5, 40, 40, "253,224,138", 0.34 * k);
+        else if (idx % 2 === 0)
+          pool(d.deskC - 0.05, d.deskR + 0.75, 34, 50, "253,224,138", 0.34 * k); // the lamp
       }
+      for (const p of PROPS)
+        if (p.sprite === "floor_lamp") pool(p.c + 0.5, p.r + 0.5, 50, 70, "253,224,138", 0.4 * k);
       if (meetingLit)
         pool(
           (TABLE.c0 + TABLE.c1 + 1) / 2,
@@ -1107,7 +1464,14 @@
           0.3 * k + 0.1,
         );
       if (agents.size) {
-        pool(SNACK.c + 0.5, SNACK.r + 0.9, 20, 50, "251,191,36", 0.22 * k);
+        pool(
+          SNACK.face === "east" ? SNACK.c + 0.9 : SNACK.c + 0.5,
+          SNACK.face === "east" ? SNACK.r + 0.5 : SNACK.r + 0.9,
+          20,
+          50,
+          "251,191,36",
+          0.22 * k,
+        );
         void now;
       }
       g.restore();
@@ -1116,65 +1480,101 @@
     /* ---------- the office pet (?pet=gitcat | claudio | off) ---------- */
 
     const PET_ID = (new URLSearchParams(location.search).get("pet") || "gitcat").toLowerCase();
-    let petImg = null;
+    // gitcat = a grey cat, claudio = a brown dog; anything else (or "off") = no pet
+    const PETS = {
+      gitcat: { fur: "#6b7280", belly: "#c7ccd6", ear: "#4b5160", dog: false },
+      claudio: { fur: "#c98a4b", belly: "#f1d3a8", ear: "#8a5a2e", dog: true },
+    };
+    const pet = PETS[PET_ID] || null;
     const petAgent = { role: "pet", state: "idle" };
     behaviour.init(petAgent, "pet");
     petAgent.petRestUntil = -1; // choose a first destination straight away
     let petTimer = 0;
-    if (/^[a-z]+$/.test(PET_ID) && PET_ID !== "off") {
-      const im = new Image();
-      im.onload = () => {
-        petImg = im;
-        wake();
-      };
-      im.onerror = () => {};
-      im.src = `/assets/pixel-agents/pets/${PET_ID}.png`;
-    }
-    /** pet.png: row 0 / 1 = 16×32 frames (walk ×3, then idle ×3) facing down / up;
-     *  row 2 = 32×32 walk frames facing right (left is flipped) */
+    /** The pet, toon like the people and about half their size: body, four legs,
+     *  tail, head with ears (pointed for the cat, floppy for the dog). */
     function drawPet(now) {
       const f = footOf(petAgent);
-      const side = petAgent.facing === "left" || petAgent.facing === "right";
-      const vert = petAgent.facing === "up" ? 1 : 0;
-      let sx;
-      let sy;
-      let sw = 16;
-      if (side) {
-        sw = 32;
-        sy = 64;
-        sx = (petAgent.moving ? Math.floor(petAgent.animT / 150) % 3 : 1) * 32;
-      } else {
-        sy = vert * 32;
-        sx = petAgent.moving
-          ? (Math.floor(petAgent.animT / 150) % 3) * 16
-          : (3 + (Math.floor(now / 500) % 3)) * 16;
-      }
-      // one art pixel = one world unit: exactly half the size of the people (and
-      // half a pixel of the half-res layer), averaged down so it stays clean
-      const w = sw;
-      const h = 32;
-      const x = q(f.x - w / 2);
-      const y = q(f.y - 30);
+      const front = petAgent.facing === "down" || petAgent.facing === "right";
+      const side = petAgent.facing === "right" || petAgent.facing === "up" ? 1 : -1;
+      const ink = (fill) => {
+        g.fillStyle = fill;
+        g.fill();
+        g.strokeStyle = OUTLINE;
+        g.lineWidth = LINE;
+        g.stroke();
+      };
+      const oval = (cx, cy, rx, ry, fill) => {
+        g.beginPath();
+        g.ellipse(f.x + cx, f.y + cy, rx, ry, 0, 0, Math.PI * 2);
+        ink(fill);
+      };
+      const step = petAgent.moving ? (Math.floor(petAgent.animT / 120) % 2 ? 1 : -1) : 0;
       g.fillStyle = "rgba(0,0,0,0.28)";
       g.beginPath();
-      g.ellipse(q(f.x), q(f.y), 7, 3, 0, 0, Math.PI * 2);
+      g.ellipse(f.x, f.y, 10, 4, 0, 0, Math.PI * 2);
       g.fill();
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = "high";
-      if (side && petAgent.facing === "left") {
-        g.save();
-        g.translate(x + w, 0);
-        g.scale(-1, 1);
-        g.drawImage(petImg, sx, sy, sw, 32, 0, y, w, h);
-        g.restore();
-      } else g.drawImage(petImg, sx, sy, sw, 32, x, y, w, h);
-      g.imageSmoothingEnabled = false;
+      // tail first, behind the body: it sways while the pet rests
+      const sway = petAgent.moving ? 0 : Math.sin(now / (pet.dog ? 120 : 400)) * 2.5;
+      g.beginPath();
+      g.moveTo(f.x - side * 8, f.y - 9);
+      g.quadraticCurveTo(
+        f.x - side * 14,
+        f.y - 12,
+        f.x - side * 12 + sway,
+        f.y - (pet.dog ? 15 : 20),
+      );
+      g.strokeStyle = OUTLINE;
+      g.lineWidth = 4.5;
+      g.lineCap = "round";
+      g.stroke();
+      g.strokeStyle = pet.fur;
+      g.lineWidth = 2.4;
+      g.stroke();
+      g.lineCap = "butt";
+      // legs: the far pair, the body, then the near pair
+      const leg = (dx, lift) => {
+        g.beginPath();
+        g.roundRect(f.x + dx - 1.5, f.y - 6 - lift, 3, 6, 1.2);
+        ink(pet.fur);
+      };
+      leg(-side * 5 + 1.5, step > 0 ? 1.5 : 0);
+      leg(side * 5 + 1.5, step < 0 ? 1.5 : 0);
+      oval(0, -8, 9, 5, pet.fur);
+      if (front) oval(side * 1, -6.5, 5, 2.2, pet.belly);
+      leg(-side * 5 - 1, step < 0 ? 1.5 : 0);
+      leg(side * 5 - 1, step > 0 ? 1.5 : 0);
+      // head
+      const hx = side * 8;
+      const hy = -14;
+      if (pet.dog) {
+        oval(hx, hy, 5.5, 5, pet.fur);
+        if (front) oval(hx + side * 3.5, hy + 2, 2.6, 2, pet.belly);
+      } else {
+        for (const e of [-1, 1]) {
+          g.beginPath();
+          g.moveTo(f.x + hx + e * 4.5, f.y + hy - 1);
+          g.lineTo(f.x + hx + e * 3.5, f.y + hy - 8);
+          g.lineTo(f.x + hx + e * 0.5, f.y + hy - 4);
+          g.closePath();
+          ink(pet.ear);
+        }
+        oval(hx, hy, 5, 4.5, pet.fur);
+      }
+      if (front) {
+        g.fillStyle = OUTLINE;
+        for (const ex of [-2, 2]) {
+          g.beginPath();
+          g.arc(f.x + hx + ex + side, f.y + hy - 0.5, 0.9, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      if (pet.dog) for (const e of [-1, 1]) oval(hx + e * 5, hy + 0.5, 1.8, 3.6, pet.ear); // floppy ears
     }
 
     /* ---------- the frame ---------- */
 
     let last = 0;
-    function draw(agents, tasks, now) {
+    function draw(agents, tasks, now, requests) {
       const dt = last ? Math.max(1, Math.min(48, now - last)) : 16;
       last = now;
       lastAgents = agents;
@@ -1190,9 +1590,11 @@
       if (cam.drag) busy = interactive = true;
       camera.clamp();
 
-      // scene → half-res layer (world → layer: zoom / ART)
-      const z = cam.zoom / ART;
-      g.setTransform(z, 0, 0, z, -cam.x * z, -cam.y * z);
+      // the scene, in world space at screen resolution
+      const kz = k * cam.zoom;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.setTransform(kz, 0, 0, kz, -cam.x * kz, -cam.y * kz);
       g.imageSmoothingEnabled = false;
       drawFloor(meetingLit);
       drawZones(agents);
@@ -1224,16 +1626,24 @@
         add(wall === "north" ? at + len + 1 : at + len + 1, () => drawWindow(wall, at, len));
       // wall decor (north wall), after the wall tiles it hangs on
       for (const p of PROPS) {
-        const name = propName(p.sprite);
+        // drawn props go by key ("clock", "cactus", …); an image path by its file stem
+        const name = propName(p.sprite) || p.sprite;
         const dk = depthKey(p.c, p.r, p.c + p.w, p.r + p.h);
-        if (p.r === 0 && PROP_IMG[p.sprite]) {
-          if (name === "large_painting") continue; // the board hangs there
-          if (name === "clock") {
-            add(p.c + 1.2, () => drawClock(p.c));
-            continue;
-          }
-          add(p.c + 1.2, () => hangImage(PROP_IMG[p.sprite], p.c, p.w, 52));
-        } else if (p.sprite === "sofa") add(dk, () => drawSofa(p));
+        if (p.c === 0 && p.r > 0 && name.startsWith("small_painting"))
+          add(p.r + p.h + 0.2, () => drawPicture(p.r, p.h, name.endsWith("_2") ? 1 : 0, true));
+        else if (p.r === 0 && name) {
+          if (name === "clock") add(p.c + 1.2, () => drawClock(p.c));
+          else if (name.startsWith("small_painting"))
+            add(p.c + 1.2, () => drawPicture(p.c, p.w, name.endsWith("_2") ? 1 : 0));
+          else if (PROP_IMG[p.sprite])
+            add(p.c + 1.2, () => hangImage(PROP_IMG[p.sprite], p.c, p.w, 52));
+        } else if (p.sprite === "sofa")
+          add(p.c + p.r + 1 - 0.4, () => drawSofa(p)); // before whoever sits on it
+        else if (name === "rug") add(-1, () => drawRug(p));
+        else if (name === "coffee_table") add(dk, () => drawCoffeeTable(p));
+        else if (name === "floor_lamp") add(dk, () => drawFloorLamp(p));
+        else if (name === "coat_rack") add(dk, () => drawCoatRack(p));
+        else if (name === "printer") add(dk, () => drawPrinter(p, now));
         else if (p.sprite === "cabinet") add(dk, () => drawCabinet(p));
         else if (name === "cactus") add(dk, () => drawCactus(p.c, p.r));
         else if (name === "large_plant") add(dk, () => drawPlant(p.c + 0.5, p.r + 1, 1.6));
@@ -1242,6 +1652,7 @@
         else if (p.sprite === "fridge") add(dk, () => drawFridge(p));
         else if (p.sprite === "counter") add(dk, () => drawCounter(p, now));
         else if (p.sprite === "beanbag") add(dk, () => drawBeanbag(p, p.r));
+        else if (p.sprite === "island") add(dk, () => drawIsland(p));
         else if (PROP_IMG[p.sprite]) {
           // unknown prop: stand its image up on the footprint
           add(dk, () => {
@@ -1249,8 +1660,8 @@
             const f = P(p.c + p.w / 2, p.r + p.h / 2, 0);
             g.drawImage(
               img,
-              q(f.x - img.width),
-              q(f.y - img.height * SS + 8),
+              f.x - img.width,
+              f.y - img.height * SS + 8,
               img.width * SS,
               img.height * SS,
             );
@@ -1262,6 +1673,24 @@
       for (const id in DESKS) {
         const d = DESKS[id];
         const idx = di++;
+        const taken = [...agents.values()].some((a) => a.desk === id && !a.leaving);
+        if (isNook(d)) {
+          // built in: the nook and its desk are always there, the chair comes with the hire
+          const glow = deskWorking(agents, id);
+          const k0 = d.deskC + d.deskR + 1;
+          add(k0 - 0.05, () => drawNookBack(d));
+          add(k0, () => drawDesk(d, glow, now, idx));
+          add(k0 + 0.4, () => drawNookFront(d, taken));
+          if (!taken) continue;
+          add(d.seatC + d.seatR + 1 - 0.3, () => drawChairSeat(d));
+          add(d.seatC + d.seatR + 1.3, () => drawChairBack(d));
+          continue;
+        }
+        // a desk is set up only for whoever sits there; a free one is a marked spot
+        if (!taken) {
+          add(0, () => drawDeskSpot(d));
+          continue;
+        }
         const glow = deskWorking(agents, id);
         add(d.deskC + d.deskR + 1, () => drawDesk(d, glow, now, idx));
         add(d.seatC + d.seatR + 1 - 0.3, () => drawChairSeat(d));
@@ -1274,6 +1703,10 @@
       }
       for (const pl of PLANTS) add(pl.c + pl.r + 1, () => drawPlant(pl.c, pl.r));
       add(WATER.c + WATER.r + 1, () => drawWater(now));
+      const openRequests = [...(requests?.values() || [])].filter(
+        (r) => r.status === "open",
+      ).length;
+      if (INBOX) add(INBOX.c + INBOX.r + 1, () => drawInbox(openRequests));
       add(SNACK.c + SNACK.r + 1, drawSnack);
       for (const s of LIBRARY_SHELVES) add(s.c + s.r + 1, () => drawShelf(s));
 
@@ -1307,10 +1740,10 @@
         parts.step(dt);
         if (parts.list.length) busy = true;
       }
-      if (petImg && !STILL) {
+      if (pet && !STILL) {
         behaviour.step(petAgent, now, dt, agents);
         add(petAgent.px / PX + petAgent.py / PX, () => drawPet(now));
-      } else if (petImg) add(petAgent.px / PX + petAgent.py / PX, () => drawPet(now));
+      } else if (pet) add(petAgent.px / PX + petAgent.py / PX, () => drawPet(now));
       items.sort((p, q2) => p.key - q2.key);
       for (const it of items) it.fn();
       drawBoardShapes(taskMap, agents, now);
@@ -1320,18 +1753,13 @@
         g.save();
         g.setTransform(1, 0, 0, 1, 0, 0);
         g.fillStyle = phase === "night" ? "rgba(8,14,44,0.24)" : "rgba(40,20,60,0.1)";
-        g.fillRect(0, 0, lo.width, lo.height);
+        g.fillRect(0, 0, canvas.width, canvas.height);
         g.restore();
       }
       drawLights(agents, meetingLit, phase, now);
       drawParticles();
 
-      // half-res layer → canvas, then the crisp overlays in world space
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(lo, 0, 0, lo.width, lo.height, 0, 0, canvas.width, canvas.height);
-      const kz = k * cam.zoom;
+      // the crisp overlays, in world space
       ctx.setTransform(kz, 0, 0, kz, -cam.x * kz, -cam.y * kz);
       labels.beginFrame();
       drawBoardText(taskMap, agents, now);
@@ -1345,7 +1773,18 @@
         "MEETING",
         meetingLit ? "#93c5fd" : DIM,
       );
-      lab(BREAK_TILES[0].c + 1, BREAK_TILES[0].r + 1, "BREAK", anyBreak ? "#fbbf24" : DIM, 54);
+      // on the near edge of the rug, clear of whatever stands in the middle
+      const bc = BREAK_TILES.reduce((t, b) => t + b.c, 0) / BREAK_TILES.length + 0.5;
+      const br = Math.max(...BREAK_TILES.map((b) => b.r)) + 1;
+      lab(bc, br, "BREAK", anyBreak ? "#fbbf24" : DIM, 4);
+      if (INBOX)
+        lab(
+          INBOX.c + 0.5,
+          INBOX.r + 0.5,
+          openRequests ? `REQUESTS ${openRequests}` : "REQUESTS",
+          openRequests ? "#fbbf24" : DIM,
+          30,
+        );
       const anyReading = [...agents.values()].some((a) => a.libraryUntil && now < a.libraryUntil);
       lab(
         LIBRARY_SHELVES[0].c + 0.5,
@@ -1387,11 +1826,11 @@
       }
       // nothing is moving, but screens are scrolling and the coffee is steaming: a
       // slow idle animation (the host loop sleeps entirely once nobody works)
-      if (!busy && petImg && !STILL && petAgent.moving) return 3; // the pet is out for a walk
+      if (!busy && pet && !STILL && petAgent.moving) return 3; // the pet is out for a walk
       if (!busy && !STILL && (anyBreak || [...agents.values()].some((a) => a.state === "working")))
         return 4;
       const level = busy ? (interactive ? 2 : 1) : 0;
-      if (!level && petImg && !STILL) {
+      if (!level && pet && !STILL) {
         // the loop is going to sleep: wake it when the pet is done resting
         clearTimeout(petTimer);
         petTimer = setTimeout(wake, Math.max(400, petAgent.petRestUntil - now));

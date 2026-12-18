@@ -1,6 +1,6 @@
 # The Office
 
-A local, pixel-art AI office. Multiple agents work in a shared space —
+A local, isometric AI office. Multiple agents work in a shared space —
 [Ollama](https://ollama.com) by default, with optional per-role routing to any
 OpenAI-compatible cloud model (and failover chains between them).
 
@@ -165,19 +165,19 @@ skill use, per-task usage) written append-only to `workspace/.office/audit.db`
 (SQLite). Read it back as JSON at `GET /audit?kind=goal&limit=50`. Separate from
 the live Activity panel (ephemeral) and the semantic memory. `OFFICE_AUDIT=0` off.
 
-**Isometric pixel-art office** (`public/render*.js`) — the office seen from an
+**Isometric toon office** (`public/render*.js`) — the office seen from an
 isometric angle, drawn on a plain Canvas 2D, no engine and no dependencies. The
 renderer is a handful of plain scripts sharing `window.OfficeRender`
-(`render.world.js` floor plan + pathfinding, `render.sprites.js` palettes and
-character sheets, `render.labels.js` name plates / bubbles, `render.agents.js`
+(`render.world.js` floor plan + pathfinding, `render.sprites.js` colours and
+per-agent palettes, `render.labels.js` name plates / bubbles, `render.agents.js`
 movement, `render.input.js` camera + the clickable-scene registry, `render.fx.js`
 particles, `render.iso.js` the scene). Agents keep walking on the top-down grid
-and are projected 2:1 onto the screen. Furniture is built from procedural solids
-(a lit top and two shaded sides), the floor from diamonds. The scene is painted at
-half resolution and scaled up with nearest-neighbour so it stays chunky like pixel
-art, with name plates and bubbles drawn crisp on top. Characters, the pet and the
-wall pictures are the bundled [pixel-agents](https://github.com/pablodelucca/pixel-agents)
-sprites (MIT, `public/assets/pixel-agents/`).
+and are projected 2:1 onto the screen. The look is toon: flat colours with one solid ink
+outline, drawn straight onto the canvas at screen resolution. Furniture is built from
+procedural solids (a lit top and two shaded sides), the floor from diamonds, and the
+people too are drawn in code (body, arms, head and hair in the agent's palette; they
+face four ways, walk, sit and type), and so are the pet and the pictures on the
+wall. There are no image assets.
 Everything clickable — characters, the whiteboard — is a **hotspot**: the
 highest priority under the pointer gets the click, the hand cursor and the
 tooltip, and `renderer.hotspot({ name, priority, hit, click })` makes anything
@@ -210,9 +210,11 @@ ways, the drawing / skin / auto-tiling code untouched either way:
   (desks, zones…). `pnpm run map` regenerates `office.layout.js` from it;
   `pnpm run map init` (re)creates the Tiled file + its palette from the layout.
 
-`{ "type": "prop", "sprite": …, "col", "row", "w"?, "h"?, "solid"? }` drops any
-atlas tile (`plant`, `chair`, `carpet`, …) or `/assets` image into the room
-without touching the renderer; `solid` blocks pathfinding.
+`{ "type": "prop", "sprite": …, "col", "row", "w"?, "h"?, "solid"? }` drops a
+prop the renderer draws (`fridge`, `counter`, `beanbag`, `sofa` (each tile a seat idle agents use), `cabinet`, `cactus`,
+`large_plant`, `bin`, `coffee`, `island` (a kitchen island, `w` tiles wide), `coffee_table`, `floor_lamp`, `rug` (`w`×`h`, drawn under everything), `coat_rack`, `printer`, and on the north wall `clock`, `small_painting`,
+`small_painting_2`; the paintings also hang on the west wall at `col` 0, `h` rows tall) or any image under `public/` into the room; `solid` blocks
+pathfinding.
 
 Either way, `public/office.validate.js` sanity-checks the plan (warnings only):
 missing / stray desk ids, a seat or fixture on a wall, a desk walled off from the
@@ -687,25 +689,16 @@ public/office.layout.js  the floor plan (tile grid + props + zones) as data
 public/office.tiled.json  the same, as a Tiled map (edit visually, then pnpm run map)
 public/office.validate.js floor-plan sanity checks (warnings only)
 public/render.world.js    floor plan -> constants, grid, pathfinding (pure)
-public/render.sprites.js  palettes, character sheets (pixel-agents sprites + procedural fallback)
+public/render.sprites.js  colour helpers and per-agent palettes
 public/render.labels.js   name plates, status chips, bubbles, label fitting
 public/render.agents.js   where agents go and how they walk (pure)
 public/render.input.js    camera + clickable-scene registry (hotspots)
 public/render.fx.js       particles (the spark burst when a task finishes), pure
-public/render.iso.js      the renderer: isometric projection, furniture, lights, pet
+public/render.iso.js      the renderer: isometric projection, furniture, people, lights, pet
 public/app.js             event-stream client + side panels
-public/assets/pixel-agents/ bundled sprites: characters, pets, furniture (MIT, from pixel-agents)
 scripts/build-layout.mjs Tiled map <-> office.layout.js converter (pnpm run map)
 test/                     node:test suites (no LLM)
 ```
-
-## Credits
-
-Characters, pets and a few furniture sprites come from **[pixel-agents](https://github.com/pablodelucca/pixel-agents)**
-by Pablo De Lucca — [MIT License](https://github.com/pablodelucca/pixel-agents/blob/main/LICENSE).
-The PNGs in `public/assets/pixel-agents/` are unmodified; see that folder's `LICENSE`
-and `CREDITS.md`. (pixel-agents' own character sprites derive from JIK-A-4's CC0
-"MetroCity" pack.)
 
 ## The isometric office, in detail
 
@@ -724,7 +717,7 @@ without an `id` is a short huddle; a meeting whose end never arrives lets go aft
 - **Status chips** only show in full for the selected / hovered agent, anything that
   needs a human (blocked, waiting) and a quiet office (≤ 2 at work); the crowd gets a
   coloured dot on the name plate (`labels.showChip`).
-- **Pet** (`?pet=gitcat` default, `claudio`, `off`): strolls, sits by working desks, naps
+- **Pet** (`?pet=gitcat` default, a grey cat; `claudio`, a brown dog; `off`): strolls, sits by working desks, naps
   on the break rug. It is a pseudo-agent driven by `behaviour.petGoal`; when everything
   else is at rest the loop sleeps and a timer wakes it when the pet is done resting.
 - **Lights:** window light slides with the hour, the room dims at dusk / night, working

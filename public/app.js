@@ -1137,6 +1137,8 @@ function handle(event) {
       requests.set(event.id, event);
       renderRequests();
       if (!known) {
+        const a = agents.get(event.from);
+        if (a) a.inboxUntil = now + 5000; // walk to the requests tray, drop the note
         log(`${event.from} asks: ${event.title}`, "warn", event.from);
         sfx.attention();
       } else if (event.status !== known.status) {
@@ -1606,7 +1608,7 @@ function frame() {
     return;
   }
   lastDrawAt = now;
-  drawLevel = renderer.draw(agents, tasks, now);
+  drawLevel = renderer.draw(agents, tasks, now, requests);
   if (drawLevel) {
     settleFrames = 0;
     requestAnimationFrame(frame);

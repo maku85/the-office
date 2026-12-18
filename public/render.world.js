@@ -28,8 +28,11 @@
   }
   const PLANTS = _pick("plant").map((p) => ({ c: p.col, r: p.row }));
   const WATER = ((w) => ({ c: w.col, r: w.row }))(_one("water", { col: 0, row: 0 }));
-  const SNACK = ((s) => ({ c: s.col, r: s.row }))(_one("snack", { col: 0, row: 0 }));
-  const BREAK_TILES = _pick("break").map((b) => ({ c: b.col, r: b.row }));
+  const SNACK = ((s) => ({ c: s.col, r: s.row, face: s.face }))(_one("snack", { col: 0, row: 0 }));
+  // standing spots; `face` = which way people look while there (default down)
+  const BREAK_TILES = _pick("break").map((b) => ({ c: b.col, r: b.row, face: b.face }));
+  // the requests tray: where an agent drops a note for the human (request_feature)
+  const INBOX = ((i) => (i ? { c: i.col, r: i.row } : null))(_one("inbox", null));
   // library: bookshelves against a wall, the reading spot one tile to their left
   const LIBRARY_SHELVES = _pick("shelf").map((s) => ({ c: s.col, r: s.row }));
   // the reading spot is the tile in front of a shelf — towards the middle of the room
@@ -42,15 +45,15 @@
   );
   const DOOR = ((d) => ({ c: d.col, r: d.row }))(_one("door", { col: 0, row: 0 }));
 
-  // kanban board on the bottom wall: `panel` is where it's drawn, `cells` where
+  // kanban board on the north wall: `panel` is where it's drawn, `cells` where
   // a worker stands to post / take a card
   const _board = _one("board", { panel: [0, 0], cells: [] });
   const BOARD = { c0: _board.panel[0], cols: _board.panel[1] };
   const BOARD_TILES = _board.cells.map(([c, r]) => ({ c, r }));
 
   // decorative props: { type:"prop", sprite, col, row, w?, h?, solid? }. `sprite`
-  // is an atlas key (plant, chair, table, carpet, wall…) or an image path under
-  // /assets. `solid` blocks pathfinding. Loaded images live in PROP_IMG.
+  // is the key of a prop render.iso.js draws (fridge, cactus, clock…) or an image
+  // path. `solid` blocks pathfinding. Loaded images live in PROP_IMG.
   const isImgPath = (s) => /[/]/.test(s) || /\.(png|webp|gif|jpe?g)$/i.test(s || "");
   const PROPS = _pick("prop").map((p) => ({
     c: p.col,
@@ -59,7 +62,12 @@
     h: p.h || 1,
     sprite: p.sprite || "",
     solid: !!p.solid,
+    face: p.face, // "east" turns a drawn prop to face +x (default: south)
   }));
+  // the lounge: every tile of a sofa is a seat, looking out of its front (down)
+  const LOUNGE_TILES = PROPS.filter((p) => p.sprite === "sofa").flatMap((p) =>
+    Array.from({ length: p.w }, (_, i) => ({ c: p.c + i, r: p.r, face: "down" })),
+  );
   const PROP_IMG = {};
   const PROP_SOLID = new Set();
   for (const p of PROPS) {
@@ -97,6 +105,7 @@
     if (PROP_SOLID.has(cc + "," + rr)) return true;
     if (cc >= TABLE.c0 && cc <= TABLE.c1 && rr >= TABLE.r0 && rr <= TABLE.r1) return true;
     if (cc === WATER.c && rr === WATER.r) return true;
+    if (INBOX && cc === INBOX.c && rr === INBOX.r) return true;
     for (const pl of PLANTS) if (pl.c === cc && pl.r === rr) return true;
     for (const s of LIBRARY_SHELVES) if (s.c === cc && s.r === rr) return true;
     for (const k in DESKS) if (DESKS[k].deskC === cc && DESKS[k].deskR === rr) return true;
@@ -159,6 +168,8 @@
     WATER,
     SNACK,
     BREAK_TILES,
+    LOUNGE_TILES,
+    INBOX,
     LIBRARY_SHELVES,
     LIBRARY_TILES,
     TABLE,
