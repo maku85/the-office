@@ -44,7 +44,10 @@ async function officeWith(checker: LayoutChecker) {
   const office = new Office(bus, null, null);
   const dir = await tmpDir("layout-office");
   const prevWs = config.workspace;
+  const prevSmoke = config.smoke;
   config.workspace = dir;
+  // these test the layout gate: the real smoke child would only add seconds on a CI runner
+  config.smoke = false;
   office.enableLayoutCheck(checker);
   const prompts: string[] = [];
   const bob: AgentLike = {
@@ -68,7 +71,11 @@ async function officeWith(checker: LayoutChecker) {
     },
   };
   office.setTeam({ manager, workers: [bob] });
-  return { office, events, prompts, restore: () => (config.workspace = prevWs) };
+  const restore = () => {
+    config.workspace = prevWs;
+    config.smoke = prevSmoke;
+  };
+  return { office, events, prompts, restore };
 }
 
 test("layout gate: a broken layout goes back for rework with the report, then passes", async () => {
