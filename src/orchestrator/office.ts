@@ -439,10 +439,12 @@ export class Office {
     return [...this.workers.keys()];
   }
 
-  private freeHireDesk(roleKey: string): string {
+  /** A free desk for a hire: its zone first, then any — or null when all are taken
+   *  (two agents on one desk would sit on top of each other in the office). */
+  private freeHireDesk(roleKey: string): string | null {
     const taken = new Set(this.hired.values());
     const zone = ROLES[roleKey]?.tier === "heavy" ? HIRE_ZONES.build : HIRE_ZONES.plan;
-    return zone.find((d) => !taken.has(d)) ?? HIRE_DESKS.find((d) => !taken.has(d)) ?? "hire_1";
+    return zone.find((d) => !taken.has(d)) ?? HIRE_DESKS.find((d) => !taken.has(d)) ?? null;
   }
 
   /** Bring a specialist onto the team at runtime. */
@@ -460,6 +462,9 @@ export class Office {
       throw new Error(`hire limit reached (OFFICE_MAX_HIRES=${config.maxHires})`);
     }
     const desk = this.freeHireDesk(roleKey);
+    if (!desk) {
+      throw new Error(`no free desk: all ${HIRE_DESKS.length} hire desks are taken`);
+    }
     const agent = this.hireFactory({ id, roleKey, desk, focus });
     this.roles.set(id, roleKey);
     this.workers.set(id, agent);
@@ -550,6 +555,18 @@ export class Office {
     return task;
   }
 
+  private meetingSeq = 0;
+
+  /** Send the participants to the meeting room until `closeMeeting`. */
+  private openMeeting(participants: string[], topic: string): string {
+    const id = `m${++this.meetingSeq}`;
+    this.bus.emit({ type: "meeting", id, participants, topic });
+    return id;
+  }
+  private closeMeeting(id: string): void {
+    this.bus.emit({ type: "meeting_end", id });
+  }
+
   /** Recorded by the submit_review tool during a review turn. */
   recordReview(verdict: "approve" | "changes", feedback?: string, suggestions?: string): void {
     this.pendingReview = { verdict, feedback, suggestions };
@@ -561,11 +578,16 @@ export class Office {
     const run = this.askChain.then(async () => {
       if (!this.manager) return "the manager is not available right now";
       this.bus.emit({ type: "question", from: asker, text: question });
-      this.bus.emit({ type: "meeting", participants: [asker, this.manager.id], topic: "question" });
-      const answer = await this.manager.runTask(
-        managerAnswerPrompt(this.activeGoalText ?? "(no active goal)", asker, question),
-        this.activeTree ?? undefined,
-      );
+      const meeting = this.openMeeting([asker, this.manager.id], "question");
+      let answer: string;
+      try {
+        answer = await this.manager.runTask(
+          managerAnswerPrompt(this.activeGoalText ?? "(no active goal)", asker, question),
+          this.activeTree ?? undefined,
+        );
+      } finally {
+        this.closeMeeting(meeting);
+      }
       this.bus.emit({ type: "agent_state", agent: this.manager.id, state: "idle" });
       this.bus.emit({ type: "answer", to: asker, text: answer });
       return answer;
@@ -766,16 +788,17 @@ export class Office {
       if (reviewer) {
         task.status = "reviewing";
         this.emitTask(task);
-        this.bus.emit({
-          type: "meeting",
-          participants: [task.assignee, task.reviewedBy!],
-          topic: `review: ${task.title}`,
-        });
-        const {
-          verdict,
-          feedback: fb,
-          suggestions,
-        } = await this.runReview(reviewer, task, goalText, tree, goalId);
+        const meeting = this.openMeeting(
+          [task.assignee, task.reviewedBy!],
+          `review: ${task.title}`,
+        );
+        let reviewed: Awaited<ReturnType<typeof this.runReview>>;
+        try {
+          reviewed = await this.runReview(reviewer, task, goalText, tree, goalId);
+        } finally {
+          this.closeMeeting(meeting);
+        }
+        const { verdict, feedback: fb, suggestions } = reviewed;
         this.bus.emit({
           type: "review",
           task: task.title,
@@ -803,13 +826,17 @@ export class Office {
       if (this.manager && this.managerReviewsTasks) {
         task.status = "reviewing";
         this.emitTask(task);
-        this.bus.emit({
-          type: "meeting",
-          participants: [task.assignee, this.manager.id],
-          topic: `checkpoint: ${task.title}`,
-        });
-        const project = await this.projectContext(tree, goalId);
-        const v = await this.managerVerdict(managerTaskReviewPrompt(task, goalText, project), tree);
+        const meeting = this.openMeeting(
+          [task.assignee, this.manager.id],
+          `checkpoint: ${task.title}`,
+        );
+        let v: Awaited<ReturnType<typeof this.managerVerdict>>;
+        try {
+          const project = await this.projectContext(tree, goalId);
+          v = await this.managerVerdict(managerTaskReviewPrompt(task, goalText, project), tree);
+        } finally {
+          this.closeMeeting(meeting);
+        }
         this.bus.emit({
           type: "review",
           task: task.title,

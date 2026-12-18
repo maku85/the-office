@@ -109,6 +109,11 @@ export function startServer(
   onUndo: (goalId: string) => void,
   audit: AuditLog | null = null,
   onPlanDecision: (requestId: string, approved: boolean, feedback?: string) => void = () => {},
+  onRequestDecision: (
+    id: string,
+    status: "accepted" | "declined" | "done",
+    answer?: string,
+  ) => void = () => {},
 ): http.Server {
   const server = http.createServer((req, res) => {
     const urlPath = (req.url ?? "/").split("?")[0];
@@ -186,6 +191,16 @@ export function startServer(
           msg.requestId,
           !!msg.approved,
           typeof msg.feedback === "string" ? msg.feedback : undefined,
+        );
+      } else if (
+        msg.type === "request_decision" &&
+        msg.id &&
+        ["accepted", "declined", "done"].includes(msg.status)
+      ) {
+        onRequestDecision(
+          msg.id,
+          msg.status,
+          typeof msg.answer === "string" ? msg.answer : undefined,
         );
       }
     });

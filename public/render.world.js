@@ -32,7 +32,11 @@
   const BREAK_TILES = _pick("break").map((b) => ({ c: b.col, r: b.row }));
   // library: bookshelves against a wall, the reading spot one tile to their left
   const LIBRARY_SHELVES = _pick("shelf").map((s) => ({ c: s.col, r: s.row }));
-  const LIBRARY_TILES = LIBRARY_SHELVES.map((s) => ({ c: s.c - 1, r: s.r }));
+  // the reading spot is the tile in front of a shelf — towards the middle of the room
+  const LIBRARY_TILES = LIBRARY_SHELVES.map((s) => {
+    const west = s.c < COLS / 2;
+    return { c: s.c + (west ? 1 : -1), r: s.r, face: west ? "left" : "right" };
+  });
   const TABLE = ((t) => ({ c0: t[0], r0: t[1], c1: t[2], r1: t[3] }))(
     _one("table", { rect: [0, 0, 0, 0] }).rect,
   );
@@ -103,16 +107,6 @@
     return WALK.has(grid[rr][cc]) && !solidAt(cc, rr);
   }
 
-  /** 4-bit N/E/S/W mask of neighbours matching `glyphs` (outside the map = no). */
-  function tileMask(cc, rr, glyphs) {
-    const same = (c2, r2) =>
-      c2 >= 0 && r2 >= 0 && c2 < COLS && r2 < ROWS && glyphs.has(grid[r2][c2]) ? 1 : 0;
-    return (
-      same(cc, rr - 1) | (same(cc + 1, rr) << 1) | (same(cc, rr + 1) << 2) | (same(cc - 1, rr) << 3)
-    );
-  }
-  const WALL_GLYPHS = new Set(["#", "w"]);
-  const CARPET_GLYPHS = new Set(["m"]);
   function bfs(start, goal) {
     if (start.c === goal.c && start.r === goal.r) return [];
     const key = (c, r) => c + "," + r;
@@ -177,9 +171,6 @@
     isImgPath,
     solidAt,
     walkable,
-    tileMask,
-    WALL_GLYPHS,
-    CARPET_GLYPHS,
     bfs,
     cx,
     cy,

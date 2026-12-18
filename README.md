@@ -39,7 +39,7 @@ for one-at-a-time local execution:
 Pipeline: analyst → designer → developer (`reviewedBy: qa`) → writer. Templates
 give the minimum crew: `software`→ dev+qa · `web` / `mobile` / `game`→ analyst +
 designer + dev + qa · `docs`→ writer · `design`→ designer+writer · `research`→
-researcher+writer. Hiring is capped at `OFFICE_MAX_HIRES` (5).
+researcher+writer. Hiring is capped at `OFFICE_MAX_HIRES` (5) and by the six hire desks in the floor plan: with no free desk the hire fails ("no free desk") instead of two agents sharing one.
 
 **Goal queue** — `Office.submitGoal()` queues goals and runs them one at a time
 (`plan → execute tasks → review`); nothing is dropped when the office is busy.
@@ -165,46 +165,38 @@ skill use, per-task usage) written append-only to `workspace/.office/audit.db`
 (SQLite). Read it back as JSON at `GET /audit?kind=goal&limit=50`. Separate from
 the live Activity panel (ephemeral) and the semantic memory. `OFFICE_AUDIT=0` off.
 
-**Pixel-art office** (`public/render*.js`) — a top-down pixel view, no engine.
-The renderer is a handful of plain scripts sharing `window.OfficeRender`
-(`render.world.js` floor plan + pathfinding, `render.sprites.js` art,
-`render.labels.js` name plates / bubbles, `render.agents.js` movement,
-`render.input.js` camera + the clickable-scene registry, `render.js` the scene).
+**Isometric pixel-art office** (`public/render*.js`) — the office seen from an
+isometric angle, drawn on a plain Canvas 2D, no engine and no dependencies. The
+renderer is a handful of plain scripts sharing `window.OfficeRender`
+(`render.world.js` floor plan + pathfinding, `render.sprites.js` palettes and
+character sheets, `render.labels.js` name plates / bubbles, `render.agents.js`
+movement, `render.input.js` camera + the clickable-scene registry, `render.fx.js`
+particles, `render.iso.js` the scene). Agents keep walking on the top-down grid
+and are projected 2:1 onto the screen. Furniture is built from procedural solids
+(a lit top and two shaded sides), the floor from diamonds. The scene is painted at
+half resolution and scaled up with nearest-neighbour so it stays chunky like pixel
+art, with name plates and bubbles drawn crisp on top. Characters, the pet and the
+wall pictures are the bundled [pixel-agents](https://github.com/pablodelucca/pixel-agents)
+sprites (MIT, `public/assets/pixel-agents/`).
 Everything clickable — characters, the whiteboard — is a **hotspot**: the
 highest priority under the pointer gets the click, the hand cursor and the
 tooltip, and `renderer.hotspot({ name, priority, hit, click })` makes anything
-else clickable in one call. The frame loop is adaptive: asleep when the scene is
-at rest, 30 fps while agents stroll or a badge / bubble is up (the eye can't
-tell), 60 fps only while the camera moves — a persistent "waiting for you" badge
-costs ~27% less CPU than the old fixed 60 fps. The pure parts (pathfinding,
-label fitting, hotspots, movement) run in Node and are unit-tested.
-Sprites are baked once at startup into offscreen atlases (a shared tile/furniture
-atlas; one recoloured character sheet per agent with idle / 2-frame walk / sit /
-type poses in three facings) and blitted with `drawImage`. Desks have monitors
-that glow while their owner is `working`; avatars grid-path around the furniture,
-sit at their desk while busy, wander the room and the break area when idle, walk
-to the **kanban board** to take a card and to move it to done, and huddle for a
-real discussion — the reviewer / manager walks over and stands beside whoever
-they're talking to (a review, a worker's question), not to a fixed room.
-They carry name / state / progress / speech bubbles, a pulsing badge
-that stays up while they need you (`!` awaiting approval, `?` waiting on the
-manager), and a ✓ / ✗ flash when a task lands. A 🔇 toggle in the panel enables
-short WebAudio chimes on goal done / failed / approval-needed (off by default,
-remembered in `localStorage`). The render loop is demand-driven: once the scene
-is at rest (no one walking, no bubbles, camera settled) it stops scheduling
-frames and resumes on the next event or camera input, so an idle office costs
-next to no CPU. The view supports **wheel-zoom (1–3.5×), drag to
-pan, click an agent to follow, double-click to reset**. Walls and the
-meeting-room carpet **auto-tile** — each tile picks an edge overlay from a 4-bit
-N/E/S/W neighbour mask, so runs stay seamless and only exposed edges get a crown /
-shadow / rug border. The room surfaces and generic furniture (floors, meeting rug,
-plant, chair, table) are skinned at load from bundled
-**[pixel-agents](https://github.com/pablodelucca/pixel-agents) tiles** (MIT,
-`public/assets/pixel-agents/`) painted onto the baked atlas — grayscale floors /
-carpet are HSL-colorized (Photoshop "Colorize"); walls, monitor desks, the water
-cooler and characters stay procedural. Drop a full-atlas `public/assets/office-tiles.png` to
-override the whole tileset, or delete `public/assets/pixel-agents/` for the
-fully-baked look — see `public/assets/README.md`. Side panels are unchanged.
+else clickable in one call. The view supports **wheel-zoom (1–3.5×), drag to
+pan, click an agent to follow, double-click to reset**. The frame loop is
+demand-driven: asleep when the scene is at rest, ~30 fps while agents stroll or a
+badge / bubble is up, 60 fps only while the camera moves, and ~8 fps while someone
+works and nothing else moves (screens scroll, the coffee steams). The pure parts
+(projection, pathfinding, label fitting, hotspots, movement, particles) run in
+Node and are unit-tested.
+Desks have monitors that scroll code while their owner is `working`; avatars
+grid-path around the furniture, sit at their desk while busy, wander the room and
+the break area when idle, walk to the **kanban board** to take a card and to move
+it to done, and sit down around the meeting table for a real discussion (below).
+They carry name / state / progress / speech bubbles, a pulsing badge that stays up
+while they need you (`!` awaiting approval, `?` waiting on the manager), and a
+✓ / ✗ flash when a task lands. A 🔇 toggle in the panel enables short WebAudio
+chimes on goal done / failed / approval-needed (off by default, remembered in
+`localStorage`). Side panels are unchanged.
 
 **The floor plan is data** — the tile grid, the fixtures (desks, plants, water
 cooler, break room, library, meeting table, kanban board, door), free `prop`
@@ -381,6 +373,18 @@ covered instead of run twice; and a rework asks for targeted `edit_file` fixes
 of only the flagged problems instead of rewriting files. On the same simple
 landing-page goal: 10 → 5 agent runs, 162k → 110k tokens in, 12k → 8.6k out,
 2m07s → 1m08s (one run each — a direction, not a benchmark).
+
+**Requests to you** (`request_feature`) — every agent (the manager included) can leave
+a note for you: a tool it lacks, an access or a fact only you have, a change to how the
+work is done (`kind: tool | access | info | process`, a title and a reason). It is
+**text only**: nothing is installed, enabled or run because an agent asked, and the
+agent carries on without waiting. The **Requests** block of the side panel lists them —
+the same ask from two agents is one request with both names, an agent has at most
+`OFFICE_MAX_REQUESTS` open, and a stuck model cannot flood you — and you *accept*,
+*decline* (with an optional reply) or mark an accepted one *done*. The outcome is
+written to the asking agents' memory as a decision, so they find it when they recall.
+Requests are kept in `workspace/.office/requests.json` (they survive a restart) and
+in the audit log. Model text is shown as text, never as HTML.
 
 **Project recap** — when a goal ends (done or failed) the office emits a
 `goal_recap` and the UI opens a summary: duration, how many agents and models
@@ -587,7 +591,8 @@ built-in demo goal on boot).
 | `OFFICE_PRICING` | — | path to a JSON `{ "model-id": { "in": 3.0, "out": 15.0 } }` ($/1M tokens) — adds a $ column to the Usage panel; local models cost 0 |
 | `OFFICE_SEED_TEAM` | `0` | `1` to start with a fixed Bob + Alice, not just the manager |
 | `OFFICE_AUTOTASK` | `0` | `1` to submit a built-in demo goal ~1.5s after boot (default: start idle) |
-| `OFFICE_MAX_HIRES` | `5` | most specialists the manager may hire at once |
+| `OFFICE_MAX_REQUESTS` | `5` | open `request_feature` notes one agent may have at once; `0` removes the tool |
+| `OFFICE_MAX_HIRES` | `5` | most specialists the manager may hire at once (never more than the 6 hire desks) |
 | `OFFICE_KEEP_HIRES` | `0` | `1` to keep hires after their goal (default: they leave) |
 | `OFFICE_CHECK_INS` | `0` | `1` for the manager's one-line check-in after each task (a whole manager run per task) |
 | `OFFICE_STATUS_REPORT` | `plain` | `llm` to have the manager write the end-of-goal report (default: built from the results, no model call) |
@@ -659,21 +664,48 @@ public/office.layout.js  the floor plan (tile grid + props + zones) as data
 public/office.tiled.json  the same, as a Tiled map (edit visually, then pnpm run map)
 public/office.validate.js floor-plan sanity checks (warnings only)
 public/render.world.js    floor plan -> constants, grid, pathfinding (pure)
-public/render.sprites.js  palettes, tile atlas, character sheets, skins
+public/render.sprites.js  palettes, character sheets (pixel-agents sprites + procedural fallback)
 public/render.labels.js   name plates, status chips, bubbles, label fitting
 public/render.agents.js   where agents go and how they walk (pure)
 public/render.input.js    camera + clickable-scene registry (hotspots)
-public/render.js          the renderer: ties the above together, draws the scene
+public/render.fx.js       particles (the spark burst when a task finishes), pure
+public/render.iso.js      the renderer: isometric projection, furniture, lights, pet
 public/app.js             event-stream client + side panels
-public/assets/pixel-agents/ bundled environment tiles (MIT, from pixel-agents)
+public/assets/pixel-agents/ bundled sprites: characters, pets, furniture (MIT, from pixel-agents)
 scripts/build-layout.mjs Tiled map <-> office.layout.js converter (pnpm run map)
 test/                     node:test suites (no LLM)
 ```
 
 ## Credits
 
-Environment tiles are skinned from **[pixel-agents](https://github.com/pablodelucca/pixel-agents)**
+Characters, pets and a few furniture sprites come from **[pixel-agents](https://github.com/pablodelucca/pixel-agents)**
 by Pablo De Lucca — [MIT License](https://github.com/pablodelucca/pixel-agents/blob/main/LICENSE).
-The PNGs in `public/assets/pixel-agents/` are renamed but otherwise unmodified;
-see that folder's `LICENSE` and `CREDITS.md`. (pixel-agents' own character
-sprites derive from JIK-A-4's CC0 "MetroCity" pack; we bundle only tiles.)
+The PNGs in `public/assets/pixel-agents/` are unmodified; see that folder's `LICENSE`
+and `CREDITS.md`. (pixel-agents' own character sprites derive from JIK-A-4's CC0
+"MetroCity" pack.)
+
+## The isometric office, in detail
+
+### The meeting room is used
+
+When a senior reviews a colleague's work, the manager checkpoints a task, or a worker
+asks the manager a question, the engine opens a meeting (`meeting` with an `id`) and
+closes it when the review / verdict / answer is done (`meeting_end`, always sent, even
+if the turn fails). The participants walk to the table in the meeting room and stay
+there for as long as the real work takes, then go back to their desks. A meeting
+without an `id` is a short huddle; a meeting whose end never arrives lets go after
+3 minutes.
+
+### Isometric view — status, pet, lights
+
+- **Status chips** only show in full for the selected / hovered agent, anything that
+  needs a human (blocked, waiting) and a quiet office (≤ 2 at work); the crowd gets a
+  coloured dot on the name plate (`labels.showChip`).
+- **Pet** (`?pet=gitcat` default, `claudio`, `off`): strolls, sits by working desks, naps
+  on the break rug. It is a pseudo-agent driven by `behaviour.petGoal`; when everything
+  else is at rest the loop sleeps and a timer wakes it when the pet is done resting.
+- **Lights:** window light slides with the hour, the room dims at dusk / night, working
+  desks glow (monitor + lamp), the meeting table lights up during a meeting, and a
+  burst of sparks marks a finished task. Screens scroll and the coffee machine steams
+  at ~8 fps while someone works (`prefers-reduced-motion` turns the idle animation and
+  the pet's walking off).

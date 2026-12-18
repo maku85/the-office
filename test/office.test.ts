@@ -175,6 +175,36 @@ test("hire rejects duplicates, unknown-not-checked ids stack on free desks, resp
   assert.fail("hire cap was never reached");
 });
 
+test("hiring needs a free desk: no two agents share one, and a dismissal frees it", () => {
+  const { bus } = recordingBus();
+  const office = new Office(bus, null, null);
+  const built: Array<{ id: string; roleKey: string; desk: string }> = [];
+  office.enableHiring(fakeHiring(bus, built));
+  office.setTeam({ manager: fakeManager(office, []), workers: [] });
+  const cap = config.maxHires;
+  config.maxHires = 99; // the cap must not be what stops us here
+  try {
+    for (let i = 1; i <= 6; i++) office.hire(`w${i}`, i % 2 ? "qa" : "analyst");
+    assert.equal(new Set(built.map((b) => b.desk)).size, 6, "six hires, six different desks");
+    assert.throws(() => office.hire("w7", "qa"), /no free desk/);
+    assert.ok(!office.workerIds.includes("w7"), "the failed hire left no trace");
+    office.dismiss("w3");
+    const again = office.hire("w7", "qa");
+    assert.ok(again, "a dismissal frees its desk");
+    assert.equal(
+      new Set(
+        built
+          .slice(0, 6)
+          .concat(built.slice(6))
+          .map((b) => b.id),
+      ).size,
+      7,
+    );
+  } finally {
+    config.maxHires = cap;
+  }
+});
+
 test("dismiss refuses to remove a seed team member", () => {
   const { bus } = recordingBus();
   const office = new Office(bus, null, null);

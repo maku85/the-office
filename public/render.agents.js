@@ -15,6 +15,7 @@
     BOARD_TILES,
     WATER,
     DOOR,
+    TABLE,
     walkable,
     bfs,
     cx,
@@ -94,6 +95,104 @@
     { dc: 1, dr: -1 },
     { dc: -1, dr: -1 },
   ];
+  /** Seats around the meeting table: the walkable tiles touching it, the south
+   *  side first (that is where the room's doors are), each facing the table.
+   *  A pair takes opposite sides of the table, facing each other. */
+  function seatGroups() {
+    const all = [];
+    const add = (c, r, face) => {
+      if (walkable(c, r)) all.push({ c, r, face });
+    };
+    for (let c = TABLE.c0; c <= TABLE.c1; c++) add(c, TABLE.r1 + 1, "up");
+    const south = all.length;
+    for (let c = TABLE.c0; c <= TABLE.c1; c++) add(c, TABLE.r0 - 1, "down");
+    for (let r = TABLE.r0; r <= TABLE.r1; r++) add(TABLE.c0 - 1, r, "right");
+    for (let r = TABLE.r0; r <= TABLE.r1; r++) add(TABLE.c1 + 1, r, "left");
+    return { all, south };
+  }
+  function meetingSeats() {
+    return seatGroups().all;
+  }
+  function meetingSeat(slot) {
+    const { all: seats, south } = seatGroups();
+    if (!seats.length) return null;
+    const n = seats.length;
+    // 0 → the first seat, 1 → across the table from it (else halfway round), then the rest
+    const across = south < n ? south : Math.floor(n / 2);
+    const order = [0, across, ...seats.keys()];
+    const picked = [];
+    for (const i of order) if (!picked.includes(i)) picked.push(i);
+    return seats[picked[slot % picked.length]];
+  }
+
+  /** Sitting down: at their own desk's chair, or on a chair at the meeting table
+   *  while a meeting is on. */
+  function isSeated(a, now) {
+    if (a.moving) return false;
+    if (a.meetingUntil && now < a.meetingUntil)
+      return meetingSeats().some((s) => s.c === a.col && s.r === a.row);
+    const d = DESKS[a.desk];
+    return (
+      !!d &&
+      a.col === d.seatC &&
+      a.row === d.seatR &&
+      ["working", "thinking", "idle", "done"].includes(a.state)
+    );
+  }
+
+  /** The office pet roams on its own: it strolls somewhere, sits there for a
+   *  while, then picks another place — now and then the rug (where it naps for
+   *  much longer) or the foot of a desk where somebody is working. Pure: it just
+   *  answers "where to now", step() does the walking. */
+  function petGoal(a, now, agents) {
+    const here = (t) => t && a.col === t.c && a.row === t.r;
+    // still on its way (but never stuck for ever on an unreachable tile)
+    if (a.petTarget && !here(a.petTarget) && now - a.petTargetAt < 20000) return a.petTarget;
+    if (!a.petRestUntil) {
+      const nap = a.petTarget && a.petTarget.nap;
+      a.petRestUntil = now + (nap ? 15000 + Math.random() * 15000 : 2500 + Math.random() * 5500);
+    }
+    if (now < a.petRestUntil)
+      return { c: a.col, r: a.row, face: (a.petTarget && a.petTarget.face) || "down" };
+    a.petRestUntil = 0;
+    a.petTargetAt = now;
+    const roll = Math.random();
+    let target = null;
+    if (roll < 0.3 && BREAK_TILES.length) {
+      const t = BREAK_TILES[(Math.random() * BREAK_TILES.length) | 0];
+      target = { c: t.c, r: t.r, face: "down", nap: true };
+    } else if (roll < 0.55 && agents) {
+      // sit by a desk where somebody is working
+      const workers = [...agents.values()].filter(
+        (o) => o !== a && o.desk && DESKS[o.desk] && !o.leaving && BUSY_STATES.includes(o.state),
+      );
+      const o = workers[(Math.random() * workers.length) | 0];
+      if (o) {
+        const d = DESKS[o.desk];
+        const spot = [
+          [d.seatC - 1, d.seatR],
+          [d.seatC + 1, d.seatR],
+          [d.seatC, d.seatR + (d.face === "up" ? 1 : -1)],
+        ].find(([c, r]) => walkable(c, r));
+        if (spot) target = { c: spot[0], r: spot[1], face: "up" };
+      }
+    } else if (roll < 0.65) {
+      target = { c: WATER.c - 1, r: WATER.r, face: "down" };
+    }
+    if (!target || !walkable(target.c, target.r)) {
+      let c,
+        r,
+        n = 0;
+      do {
+        c = 1 + ((Math.random() * (COLS - 2)) | 0);
+        r = 1 + ((Math.random() * (ROWS - 2)) | 0);
+      } while (!walkable(c, r) && ++n < 25);
+      target = { c, r, face: Math.random() < 0.5 ? "down" : "up" };
+    }
+    a.petTarget = target;
+    return target;
+  }
+
   function huddleSpot(anchor, slot) {
     const free = [];
     for (const o of HUDDLE_RING) {
@@ -111,6 +210,7 @@
   }
 
   function goalTile(a, now, agents) {
+    if (a.role === "pet") return petGoal(a, now, agents);
     if (a.leaving) return { c: DOOR.c, r: DOOR.r, face: "down" };
     if (a.boardUntil && now < a.boardUntil) {
       const t = BOARD_TILES[(a.boardSlot || 0) % BOARD_TILES.length];
@@ -122,9 +222,12 @@
     }
     if (a.libraryUntil && now < a.libraryUntil) {
       const t = LIBRARY_TILES[(a.libSlot || 0) % LIBRARY_TILES.length];
-      return { c: t.c, r: t.r, face: "right" };
+      return { c: t.c, r: t.r, face: t.face };
     }
     if (a.meetingUntil && now < a.meetingUntil) {
+      // a real meeting walks to the table; with no seat to be had, huddle:
+      const seat = meetingSeat(a.meetingSlot || 0);
+      if (seat) return seat;
       // huddle: participant 0 holds at their desk, the others cluster around them
       const anchor = a.meetingWith && agents && agents.get(a.meetingWith);
       if (!anchor || anchor === a || anchor.col === undefined) {
@@ -176,5 +279,16 @@
     }
   }
 
-  ns.behaviour = { BUSY_STATES, init, wanderTile, huddleSpot, goalTile, step };
+  ns.behaviour = {
+    BUSY_STATES,
+    init,
+    wanderTile,
+    huddleSpot,
+    petGoal,
+    meetingSeats,
+    isSeated,
+    meetingSeat,
+    goalTile,
+    step,
+  };
 })((window.OfficeRender = window.OfficeRender || {}));

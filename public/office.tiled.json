@@ -10,7 +10,7 @@
  "tilewidth": 16,
  "tileheight": 16,
  "nextlayerid": 3,
- "nextobjectid": 28,
+ "nextobjectid": 42,
  "tilesets": [
   {
    "firstgid": 1,
@@ -355,7 +355,7 @@
      "visible": true,
      "rotation": 0,
      "x": 264,
-     "y": 168,
+     "y": 104,
      "width": 0,
      "height": 0,
      "point": true,
@@ -363,7 +363,7 @@
       {
        "name": "face",
        "type": "string",
-       "value": "down"
+       "value": "up"
       }
      ]
     },
@@ -607,7 +607,7 @@
      "type": "shelf",
      "visible": true,
      "rotation": 0,
-     "x": 296,
+     "x": 24,
      "y": 88,
      "width": 0,
      "height": 0,
@@ -619,7 +619,7 @@
      "type": "shelf",
      "visible": true,
      "rotation": 0,
-     "x": 296,
+     "x": 24,
      "y": 104,
      "width": 0,
      "height": 0,
@@ -631,7 +631,7 @@
      "type": "shelf",
      "visible": true,
      "rotation": 0,
-     "x": 296,
+     "x": 24,
      "y": 120,
      "width": 0,
      "height": 0,
@@ -643,10 +643,10 @@
      "type": "table",
      "visible": true,
      "rotation": 0,
-     "x": 112,
-     "y": 80,
-     "width": 96,
-     "height": 32
+     "x": 144,
+     "y": 96,
+     "width": 32,
+     "height": 16
     },
     {
      "id": 24,
@@ -663,6 +663,367 @@
     {
      "id": 25,
      "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 24,
+     "y": 168,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "fridge"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 26,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 248,
+     "y": 168,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "sofa"
+      },
+      {
+       "name": "w",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 27,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 296,
+     "y": 104,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "cabinet"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 28,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 40,
+     "y": 184,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "counter"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 29,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 72,
+     "y": 152,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "beanbag"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 30,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 72,
+     "y": 168,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "beanbag"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 31,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 72,
+     "y": 8,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/SMALL_PAINTING.png"
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 32,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 120,
+     "y": 8,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/SMALL_PAINTING_2.png"
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 33,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 168,
+     "y": 8,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/CLOCK.png"
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 34,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 232,
+     "y": 8,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/LARGE_PAINTING.png"
+      },
+      {
+       "name": "w",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 2
+      }
+     ]
+    },
+    {
+     "id": 35,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 24,
+     "y": 56,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/CACTUS.png"
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 36,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 232,
+     "y": 72,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/LARGE_PLANT.png"
+      },
+      {
+       "name": "w",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "h",
+       "type": "int",
+       "value": 3
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 37,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 72,
+     "y": 184,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/BIN.png"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 38,
+     "name": "",
+     "type": "prop",
+     "visible": true,
+     "rotation": 0,
+     "x": 56,
+     "y": 184,
+     "width": 0,
+     "height": 0,
+     "point": true,
+     "properties": [
+      {
+       "name": "sprite",
+       "type": "string",
+       "value": "/assets/pixel-agents/furniture/COFFEE.png"
+      },
+      {
+       "name": "solid",
+       "type": "bool",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": 39,
+     "name": "",
      "type": "board",
      "visible": true,
      "rotation": 0,
@@ -672,7 +1033,7 @@
      "height": 16
     },
     {
-     "id": 26,
+     "id": 40,
      "name": "BUILD",
      "type": "zone",
      "visible": true,
@@ -700,7 +1061,7 @@
      ]
     },
     {
-     "id": 27,
+     "id": 41,
      "name": "PLAN",
      "type": "zone",
      "visible": true,

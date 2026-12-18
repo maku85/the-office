@@ -27,12 +27,13 @@
   // Label scale: overlays (names, chips, bubbles) are drawn LS× larger when
   // the scene is shown below 1:1, so they never shrink past a readable size.
   let LS = 1;
+  let WORLD_W = COLS * PX; // bubbles stay inside the scene (an isometric view is wider)
   function bubble(ctx, x, y, text) {
     ctx.font = "11px ui-monospace, monospace";
     const lines = wrap(ctx, text, 168).slice(0, 4);
     const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 14;
     const h = lines.length * 14 + 10;
-    const bx = Math.max(4, Math.min(COLS * PX - w * LS - 4, x - (w * LS) / 2));
+    const bx = Math.max(4, Math.min(WORLD_W - w * LS - 4, x - (w * LS) / 2));
     const by = Math.max(4, y - h * LS);
     ctx.save();
     ctx.translate(bx, by);
@@ -100,9 +101,9 @@
     });
   }
   /** name plate above an agent: a swatch of their shirt colour + their id */
-  function nameTag(ctx, x, y, text, swatch) {
+  function nameTag(ctx, x, y, text, swatch, dot) {
     ctx.font = "600 10px ui-monospace, monospace";
-    const w = ctx.measureText(text).width + 15;
+    const w = ctx.measureText(text).width + 15 + (dot ? 9 : 0);
     y = claim(x - (w * LS) / 2, y - 10 * LS, w * LS, 14 * LS, -15 * LS) + 10 * LS;
     scaled(ctx, x, y, () => {
       R(ctx, -w / 2, -10, w, 14, "rgba(13,14,18,0.82)");
@@ -110,6 +111,7 @@
       ctx.textAlign = "left";
       ctx.fillStyle = INK;
       ctx.fillText(text, -w / 2 + 12, 1);
+      if (dot) R(ctx, w / 2 - 9, -5, 4, 4, dot); // what they are up to, when no chip says so
     });
     return { y, right: x + (w * LS) / 2 };
   }
@@ -133,7 +135,19 @@
     });
   }
 
+  /** Should this agent show its full status chip? Chips pile up when the office
+   *  is busy, so the crowd gets a dot on the name plate instead; the full line
+   *  stays for whoever is selected or under the pointer, for anything that needs
+   *  a human (blocked / waiting), and when there are only one or two at work. */
+  function showChip(a, id, view) {
+    if (a.state === "idle") return false;
+    if (id === view.selectedId || id === view.hoverId) return true;
+    if (a.state === "blocked" || a.state === "waiting") return true;
+    return view.activeCount <= 2;
+  }
+
   ns.labels = {
+    showChip,
     INK,
     DIM,
     wrap,
@@ -148,6 +162,10 @@
     scale: () => LS,
     setScale: (v) => {
       LS = v;
+    },
+    /** width of the scene bubbles must stay inside (default: the top-down plan) */
+    setWorldWidth: (w) => {
+      WORLD_W = w;
     },
     /** call once per frame before drawing labels: forgets the boxes placed last frame */
     beginFrame: () => {

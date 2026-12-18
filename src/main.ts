@@ -29,6 +29,8 @@ import { makeMemoryTools } from "./tools/memory.ts";
 import { makeHireAgent, makeHireTeam, makeDismissAgent } from "./tools/hiring.ts";
 import { makeReviewTool } from "./tools/review.ts";
 import { makeAskManager } from "./tools/ask.ts";
+import { makeRequestFeature } from "./tools/requests.ts";
+import { RequestBoard } from "./orchestrator/requests.ts";
 import { makeUseSkill } from "./tools/skill.ts";
 import { loadSkills } from "./skills/index.ts";
 import { startSystemMonitor } from "./orchestrator/system.ts";
@@ -55,6 +57,13 @@ async function main(): Promise<void> {
     `layout check: ${chrome ? `on (${path.basename(chrome)}, ${config.layoutWidths.join("/")}px)` : config.layout ? "off — no Chrome found (set OFFICE_CHROME)" : "off"}`,
   );
   const memoryTools = makeMemoryTools(memory);
+  const requests = new RequestBoard(
+    bus,
+    memory,
+    { perAgent: config.maxRequests, total: Math.max(20, config.maxRequests * 4) },
+    path.join(config.workspace, ".office", "requests.json"),
+  );
+  const requestFeature = config.maxRequests > 0 ? makeRequestFeature(requests) : undefined;
   const providerPool = makeProviderPool();
   // resolve every tier up front: a missing API key fails at boot, not mid-goal
   try {
@@ -121,6 +130,7 @@ async function main(): Promise<void> {
     hireTeam: makeHireTeam(office),
     hireAgent: makeHireAgent(office),
     dismissAgent: makeDismissAgent(office),
+    requestFeature,
     reviewTool: config.managerReview !== "off" ? makeReviewTool(office) : undefined,
   };
   const workerDeps: ToolsetDeps = {
@@ -128,6 +138,7 @@ async function main(): Promise<void> {
     mcpTools: mcp.tools,
     reviewTool: makeReviewTool(office),
     askManager: makeAskManager(office),
+    requestFeature,
     useSkill: skills.all.length ? makeUseSkill(skills) : undefined,
   };
   /** Given to developer / QA / devops only, and only when shell is allowed. */
@@ -214,7 +225,9 @@ async function main(): Promise<void> {
     (goalId) => void office.undoGoal(goalId),
     audit,
     (requestId, approved, feedback) => office.resolvePlan(requestId, approved, feedback),
+    (id, status, answer) => requests.decide(id, status, answer),
   );
+  requests.replay();
 
   if (config.autoTask) {
     setTimeout(() => {

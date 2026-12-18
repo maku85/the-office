@@ -17,6 +17,8 @@ const FILES = [
   "render.labels.js",
   "render.agents.js",
   "render.input.js",
+  "render.fx.js",
+  "render.iso.js",
 ];
 
 function loadRender(): any {
@@ -86,22 +88,6 @@ test("solidAt / walkable: walls, desks and the map edge block; the door and floo
     assert.equal(world.solidAt(d.deskC, d.deskR), true, "a desk blocks");
   }
   assert.equal(world.walkable(world.DOOR.c, world.DOOR.r), true, "the door is walkable");
-});
-
-test("tileMask: the N/E/S/W bits match an independent count of same-material neighbours", () => {
-  const { grid, COLS, ROWS, tileMask, WALL_GLYPHS } = world;
-  const at = (c: number, r: number) =>
-    c >= 0 && r >= 0 && c < COLS && r < ROWS && WALL_GLYPHS.has(grid[r][c]);
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      const want =
-        (at(c, r - 1) ? 1 : 0) |
-        (at(c + 1, r) ? 2 : 0) |
-        (at(c, r + 1) ? 4 : 0) |
-        (at(c - 1, r) ? 8 : 0);
-      assert.equal(tileMask(c, r, WALL_GLYPHS), want, `tile ${c},${r}`);
-    }
-  }
 });
 
 // ── labels: fit / claim ──────────────────────────────────────────────────
@@ -260,7 +246,13 @@ test("goalTile priorities: leaving → door, board, break room, library, desk wh
       "a break-room tile",
     );
     const lib = behaviour.goalTile(mkAgent("a", { libraryUntil: now + 500 }), now, agents);
-    assert.equal(lib.face, "right");
+    assert.ok(
+      world.LIBRARY_TILES.some((t: any) => t.c === lib.c && t.r === lib.r),
+      "a reading spot in front of a shelf",
+    );
+    const shelf = world.LIBRARY_SHELVES.find((sh: any) => sh.r === lib.r)!;
+    assert.equal(lib.face, shelf.c < lib.c ? "left" : "right", "facing the shelf");
+    assert.equal(Math.abs(shelf.c - lib.c), 1, "right next to it");
     assert.deepEqual(tileOf(behaviour.goalTile(mkAgent("a"), now, agents)), [
       desk.seatC,
       desk.seatR,
@@ -274,19 +266,10 @@ test("goalTile priorities: leaving → door, board, break room, library, desk wh
 
 test("a huddle: the others stand on free walkable tiles next to the anchor, one each", () => {
   seeded(() => {
-    const now = 1000;
     const anchor = mkAgent("anchor");
     anchor.col = world.DESKS.hire_1.seatC;
     anchor.row = world.DESKS.hire_1.seatR;
-    const agents = new Map([["anchor", anchor]]);
-    const spots = [1, 2, 3].map((slot) => {
-      const a = mkAgent(`p${slot}`, {
-        meetingUntil: now + 4000,
-        meetingWith: "anchor",
-        meetingSlot: slot,
-      });
-      return behaviour.goalTile(a, now, agents);
-    });
+    const spots = [1, 2, 3].map((slot) => behaviour.huddleSpot(anchor, slot));
     for (const s of spots) {
       assert.ok(world.walkable(s.c, s.r));
       assert.equal(
@@ -296,6 +279,31 @@ test("a huddle: the others stand on free walkable tiles next to the anchor, one 
       );
     }
     assert.equal(new Set(spots.map((s) => `${s.c},${s.r}`)).size, 3, "no two on the same tile");
+  });
+});
+
+test("a meeting: participants take distinct seats around the table, facing it, reachable from the door", () => {
+  seeded(() => {
+    const now = 1000;
+    const { TABLE, DOOR } = world;
+    const seats = [0, 1].map((slot) =>
+      behaviour.goalTile(
+        mkAgent(`p${slot}`, { meetingUntil: now + 4000, meetingSlot: slot }),
+        now,
+        new Map(),
+      ),
+    );
+    assert.notDeepEqual([seats[0].c, seats[0].r], [seats[1].c, seats[1].r], "two seats");
+    for (const s of seats) {
+      assert.ok(world.walkable(s.c, s.r), "seat is walkable");
+      const touchesTable =
+        s.c >= TABLE.c0 - 1 && s.c <= TABLE.c1 + 1 && s.r >= TABLE.r0 - 1 && s.r <= TABLE.r1 + 1;
+      assert.ok(touchesTable, "next to the table");
+      const path = world.bfs({ c: DOOR.c, r: DOOR.r }, { c: s.c, r: s.r });
+      assert.ok(path && path.length > 0, "a path from the door");
+    }
+    // every seat around the table is a real, walkable tile
+    for (const s of behaviour.meetingSeats()) assert.ok(world.walkable(s.c, s.r));
   });
 });
 
@@ -328,5 +336,140 @@ test("step: an idle agent strolls around without ever stepping onto a blocked ti
       assert.ok(world.walkable(a.col, a.row), `stood on a blocked tile ${a.col},${a.row}`);
     }
     assert.ok(visited.size > 5, `it actually wandered (${visited.size} tiles)`);
+  });
+});
+
+// ── particles (render.fx.js) ─────────────────────────────────────────────
+
+const { fx } = R;
+
+test("fx particles: capped, aged, moved by gravity, and removed when dead", () => {
+  const ps = fx.createParticles(3);
+  for (let i = 0; i < 5; i++) ps.emit({ x: 0, y: 0, vx: 10, vy: -20, life: 1, size: 3, color: 1 });
+  assert.equal(ps.list.length, 3, "the pool is bounded");
+  ps.step(500);
+  assert.equal(ps.list.length, 3);
+  assert.ok(Math.abs(ps.list[0].x - 5) < 1e-9 && Math.abs(ps.list[0].y + 10) < 1e-9);
+  ps.step(600);
+  assert.equal(ps.list.length, 0, "everything is dead after 1.1 s");
+
+  const fall = fx.createParticles();
+  fall.emit({ x: 0, y: 0, vx: 0, vy: 0, life: 2, size: 3, color: 1, gravity: 100 });
+  fall.step(1000);
+  assert.ok(fall.list[0].vy > 99 && fall.list[0].y > 0, "gravity pulls it down");
+});
+
+test("fx burst: sparks fly upward first, then fall", () => {
+  const rnd = (() => {
+    let s = 1;
+    return () => {
+      s = (s * 16807) % 2147483647;
+      return s / 2147483647;
+    };
+  })();
+  const ps = fx.createParticles();
+  fx.burst(ps.emit, 100, 100, rnd, 16);
+  assert.equal(ps.list.length, 16);
+  assert.ok(
+    ps.list.every((p: any) => p.gravity > 0 && p.life > 0.6 && p.vy < 0),
+    "sparks go up first",
+  );
+});
+
+// ── isometric view (render.iso.js) ───────────────────────────────────────
+const iso = R.iso;
+
+test("iso: project and unproject are inverses on the floor plane", () => {
+  for (const [tx, ty] of [
+    [0, 0],
+    [3.5, 7.25],
+    [19, 12],
+  ]) {
+    const p = iso.project(tx, ty);
+    const u = iso.unproject(p.x, p.y);
+    assert.ok(Math.abs(u.tx - tx) < 1e-9 && Math.abs(u.ty - ty) < 1e-9, `${tx},${ty}`);
+  }
+});
+
+test("iso: the whole floor plan, walls included, fits inside the scene", () => {
+  const { COLS, ROWS } = world;
+  for (const [tx, ty, z] of [
+    [0, 0, iso.WALL_H],
+    [COLS, 0, 0],
+    [0, ROWS, 0],
+    [COLS, ROWS, 0],
+  ]) {
+    const p = iso.project(tx, ty, z);
+    assert.ok(p.x >= 0 && p.x <= iso.WORLD_W, `x of ${tx},${ty}`);
+    assert.ok(p.y >= 0 && p.y <= iso.WORLD_H, `y of ${tx},${ty}`);
+  }
+});
+
+test("iso: +x runs down-right, +y down-left, height goes up", () => {
+  const o = iso.project(5, 5);
+  assert.ok(iso.project(6, 5).x > o.x && iso.project(6, 5).y > o.y);
+  assert.ok(iso.project(5, 6).x < o.x && iso.project(5, 6).y > o.y);
+  assert.ok(iso.project(5, 5, 10).y < o.y);
+});
+
+test("iso skyFor: the sky follows the hour (night, dawn, day, dusk), wrapping around the clock", () => {
+  const phase = (h: number) => iso.skyFor(h).phase;
+  assert.equal(phase(3), "night");
+  assert.equal(phase(6), "dawn");
+  assert.equal(phase(12), "day");
+  assert.equal(phase(16.9), "day");
+  assert.equal(phase(17), "dusk");
+  assert.equal(phase(19), "dusk");
+  assert.equal(phase(20), "night");
+  assert.equal(phase(27), "night", "27 wraps to 3");
+  assert.equal(phase(-1), "night", "-1 wraps to 23");
+  assert.equal(iso.skyFor(2).stars, true);
+  assert.equal(iso.skyFor(12).stars, false);
+  assert.ok(iso.skyFor(12).shaftAlpha > iso.skyFor(2).shaftAlpha, "daylight beats moonlight");
+});
+
+test("iso: nearer boxes sort after farther ones", () => {
+  assert.ok(iso.depthKey(5, 5, 6, 6) > iso.depthKey(3, 2, 4, 3));
+});
+
+test("iso: prop sprites are recognised by file stem", () => {
+  assert.equal(iso.propName("/assets/pixel-agents/furniture/SOFA_SIDE.png"), "sofa_side");
+  assert.equal(iso.propName("plant"), "");
+});
+
+test("status chips: crowded offices show a dot, the full line only where it is needed", () => {
+  const w = (state: string) => ({ state });
+  const view = (over: any = {}) => ({ selectedId: null, hoverId: null, activeCount: 4, ...over });
+  assert.equal(labels.showChip(w("idle"), "a", view({ selectedId: "a" })), false, "idle: never");
+  assert.equal(labels.showChip(w("working"), "a", view()), false, "crowd: a dot only");
+  assert.equal(labels.showChip(w("working"), "a", view({ selectedId: "a" })), true, "selected");
+  assert.equal(labels.showChip(w("working"), "a", view({ hoverId: "a" })), true, "hovered");
+  assert.equal(labels.showChip(w("blocked"), "a", view()), true, "needs approval");
+  assert.equal(labels.showChip(w("waiting"), "a", view()), true, "waiting");
+  assert.equal(labels.showChip(w("working"), "a", view({ activeCount: 2 })), true, "quiet office");
+});
+
+test("pet: roams to walkable places, rests there, naps on the rug, and never gets stuck", () => {
+  seeded(() => {
+    const pet: any = { role: "pet", state: "idle" };
+    behaviour.init(pet, "pet");
+    pet.petRestUntil = -1;
+    const worker = mkAgent("w", { desk: "hire_1", state: "working" });
+    const agents = new Map([["w", worker]]);
+    let now = 1000;
+    const visited = new Set<string>();
+    let naps = 0;
+    for (let i = 0; i < 60000; i++) {
+      behaviour.step(pet, now, 16, agents);
+      assert.ok(
+        world.walkable(pet.col, pet.row) || (pet.col === world.DOOR.c && pet.row === world.DOOR.r),
+      );
+      visited.add(`${pet.col},${pet.row}`);
+      if (pet.petTarget?.nap && pet.col === pet.petTarget.c && pet.row === pet.petTarget.r) naps++;
+      now += 16;
+    }
+    assert.ok(visited.size > 20, `it walks around (${visited.size} tiles)`);
+    assert.ok(naps > 0, "it naps on the rug sometimes");
+    assert.ok(["up", "down", "left", "right"].includes(pet.facing));
   });
 });

@@ -319,6 +319,15 @@ export interface MeetingEvent {
   type: "meeting";
   participants: AgentId[];
   topic: string;
+  /** When set, the meeting lasts until a `meeting_end` with the same id (the UI
+   *  still lets go after a safety cap). Without it: a short huddle. */
+  id?: string;
+}
+
+/** The meeting `id` is over: its participants head back to their desks. */
+export interface MeetingEndEvent {
+  type: "meeting_end";
+  id: string;
 }
 
 export type MemoryKind = "fact" | "decision" | "note" | "insight";
@@ -378,9 +387,11 @@ export type OfficeEvent =
   | SystemStatsEvent
   | CooldownEvent
   | MeetingEvent
+  | MeetingEndEvent
   | PlanReviewEvent
   | PlanResolvedEvent
-  | MemoryNoteEvent;
+  | MemoryNoteEvent
+  | RequestEvent;
 
 /** Sent once when a UI client connects, so it can catch up. */
 export interface SnapshotMessage {
@@ -412,6 +423,34 @@ export interface UndoGoalMessage {
   goalId: string;
 }
 
+export type RequestKind = "tool" | "access" | "info" | "process";
+export type RequestStatus = "open" | "accepted" | "declined" | "done";
+
+/** An agent asks the human for something it cannot give itself: a new tool, an
+ *  access or a piece of information only they have, a change to how work is done.
+ *  Text only — nothing in the office acts on a request; the human decides. */
+export interface RequestEvent {
+  type: "request";
+  id: string;
+  /** the agent that asked first */
+  from: AgentId;
+  kind: RequestKind;
+  title: string;
+  why: string;
+  status: RequestStatus;
+  /** the human's reply, once decided */
+  answer?: string;
+  /** every agent that asked for the same thing, `from` included */
+  by: AgentId[];
+}
+
+export interface RequestDecisionMessage {
+  type: "request_decision";
+  id: string;
+  status: Exclude<RequestStatus, "open">;
+  answer?: string;
+}
+
 export interface PlanDecisionMessage {
   type: "plan_decision";
   requestId: string;
@@ -424,4 +463,5 @@ export type ClientMessage =
   | ApprovalDecisionMessage
   | CommandMessage
   | UndoGoalMessage
-  | PlanDecisionMessage;
+  | PlanDecisionMessage
+  | RequestDecisionMessage;

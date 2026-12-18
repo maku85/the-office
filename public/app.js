@@ -4,6 +4,7 @@
 const canvas = document.getElementById("office");
 const logEl = document.getElementById("log");
 const approvalsEl = document.getElementById("approvals");
+const requestsEl = document.getElementById("requests");
 const tasksEl = document.getElementById("tasks");
 const goalsEl = document.getElementById("goals");
 const usageEl = document.getElementById("usage");
@@ -32,12 +33,14 @@ const TASK_GLYPH = {
 
 /* ---------- runtime state ---------- */
 
+const MEETING_CAP_MS = 180000; // a meeting with an id ends at meeting_end, or after this
 const agents = new Map(); // id -> { role, desk, state, task, progress, bubble, bubbleUntil, meetingUntil, meetingSlot, ...render fields }
 const approvals = new Map(); // requestId -> { agent, action, detail }
 const tasks = new Map(); // taskId -> { title, assignee, status, result }
 const goals = new Map(); // goalId -> { text, status, commit }
 const memories = new Map(); // id -> { kind, agent, text }
 const goalUsage = new Map(); // goalId -> { text, inputTokens, outputTokens, ms, costUsd? }
+const requests = new Map(); // id -> the last `request` event (what the agents ask the human for)
 const plans = new Map(); // requestId -> { goalId, round, tasks }
 const recaps = new Map(); // goalId -> goal_recap event
 const taskReviews = new Map(); // task title -> [{ by, verdict, feedback, at }]
@@ -837,7 +840,7 @@ function handle(event) {
       const a = agents.get(event.agent);
       if (a) {
         a.model = event.model;
-        a.reskin = true; // render.js re-tints the avatar from the model name
+        a.reskin = true; // render.iso.js re-tints the avatar from the model name
         a.bubble = `→ ${event.model}`;
         a.bubbleUntil = performance.now() + 4000;
       }
@@ -857,7 +860,7 @@ function handle(event) {
       if (a) {
         a.leaving = true;
         a.badge = null;
-      } // render.js walks them out
+      } // render.iso.js walks them out
       else agents.delete(event.agent);
       log("left the office", "info", event.agent);
       break;
@@ -899,12 +902,24 @@ function handle(event) {
       event.participants.forEach((id, i) => {
         const a = agents.get(id);
         if (a) {
-          a.meetingUntil = now + 4500;
+          // an id means "until meeting_end" (capped, in case the end never comes)
+          a.meetingUntil = now + (event.id ? MEETING_CAP_MS : 4500);
+          if (event.id) (a.meetingIds ??= new Set()).add(event.id);
           a.meetingSlot = i;
           a.meetingWith = anchorId; // huddle around the first participant
         }
       });
       log(`meeting: ${event.participants.join(" + ")} — ${event.topic}`, "info", undefined, true);
+      break;
+    }
+    case "meeting_end": {
+      for (const a of agents.values()) {
+        // in two meetings at once? they stay until the last one ends
+        if (a.meetingIds?.delete(event.id) && !a.meetingIds.size) {
+          a.meetingUntil = now + 700; // a beat to finish the sentence, then back to work
+        }
+      }
+      wakeRender();
       break;
     }
     case "goal_recap": {
@@ -1115,6 +1130,18 @@ function handle(event) {
       approvals.delete(event.requestId);
       renderApprovals();
       log(`approval ${event.approved ? "granted" : "denied"}`, event.approved ? "info" : "warn");
+      break;
+    }
+    case "request": {
+      const known = requests.get(event.id);
+      requests.set(event.id, event);
+      renderRequests();
+      if (!known) {
+        log(`${event.from} asks: ${event.title}`, "warn", event.from);
+        sfx.attention();
+      } else if (event.status !== known.status) {
+        log(`request "${short(event.title, 50)}" ${event.status}`, "info");
+      }
       break;
     }
     case "plan_review": {
@@ -1357,6 +1384,65 @@ function renderApprovals() {
   }
 }
 
+const REQUEST_KIND = { tool: "tool", access: "access", info: "info", process: "process" };
+const REQUEST_SHOWN = 6; // decided requests kept visible under the open ones
+
+/** What the agents have asked the human for. Text from a model, so it goes in as
+ *  text (never HTML); answering only sends a decision — nothing acts on a request. */
+function renderRequests() {
+  const all = [...requests.values()];
+  const open = all.filter((r) => r.status === "open");
+  const decided = all.filter((r) => r.status !== "open").slice(-REQUEST_SHOWN);
+  setCount("requests-count", open.length, open.length > 0);
+  requestsEl.closest(".block").hidden = all.length === 0;
+  requestsEl.replaceChildren();
+  for (const r of open) {
+    const reply = el("input", { type: "text", placeholder: "reply (optional)" });
+    reply.maxLength = 600;
+    const decide = (status) => () => {
+      send({ type: "request_decision", id: r.id, status, answer: reply.value.trim() || undefined });
+    };
+    const asked = r.by.length > 1 ? `${r.by[0]} +${r.by.length - 1}` : r.from;
+    requestsEl.append(
+      el(
+        "li",
+        { className: "request" },
+        el("span", { className: "kind" }, REQUEST_KIND[r.kind] || r.kind),
+        el("span", { className: "who" }, ` ${asked}`),
+        el("span", { className: "title" }, r.title),
+        el("span", { className: "detail" }, r.why),
+        reply,
+        el("button", { className: "approve", onclick: decide("accepted") }, "accept"),
+        el("button", { className: "reject", onclick: decide("declined") }, "decline"),
+      ),
+    );
+  }
+  for (const r of decided.reverse()) {
+    const done = r.status === "done";
+    const li = el(
+      "li",
+      { className: "request decided" },
+      el("span", { className: "kind" }, r.status),
+      el("span", { className: "title" }, r.title),
+      r.answer ? el("span", { className: "detail" }, r.answer) : "",
+    );
+    if (r.status === "accepted" && !done) {
+      li.append(
+        el(
+          "button",
+          {
+            className: "approve",
+            onclick: () => send({ type: "request_decision", id: r.id, status: "done" }),
+          },
+          "mark done",
+        ),
+      );
+    }
+    requestsEl.append(li);
+  }
+  if (!all.length) requestsEl.append(el("li", { className: "empty" }, "nothing asked"));
+}
+
 function renderPlans() {
   planEl.innerHTML = "";
   planBlock.hidden = plans.size === 0;
@@ -1495,16 +1581,27 @@ let sleeping = false;
 let settleFrames = 0;
 
 // How fast to draw. renderer.draw() returns 0 (at rest), 1 (agents strolling, a
-// huddle, a bubble — the eye can't tell 30 fps from 60 there) or 2 (the camera
-// is moving: full rate). At level 1 a frame that comes too soon is skipped, so
-// a 60 Hz display draws every other frame — half the work for the same picture.
+// huddle, a bubble — the eye can't tell 30 fps from 60 there), 2 (the camera
+// is moving: full rate) or 3 (only slow effects animate — lights breathing,
+// steam: 15 fps). A frame that comes too soon at level 1 or 3 is skipped, so a
+// 60 Hz display draws every other frame (or every fourth) for the same picture.
 const AMBIENT_FRAME_MS = 28;
+const SLOW_FRAME_MS = 58;
+const IDLE_ANIM_FRAME_MS = 125; // level 4: only screens / steam move (isometric view)
 let lastDrawAt = 0;
 let drawLevel = 0;
 
 function frame() {
   const now = performance.now();
-  if (drawLevel === 1 && now - lastDrawAt < AMBIENT_FRAME_MS) {
+  const wait =
+    drawLevel === 1
+      ? AMBIENT_FRAME_MS
+      : drawLevel === 3
+        ? SLOW_FRAME_MS
+        : drawLevel === 4
+          ? IDLE_ANIM_FRAME_MS
+          : 0;
+  if (wait && now - lastDrawAt < wait) {
     requestAnimationFrame(frame);
     return;
   }
@@ -1528,7 +1625,8 @@ function wakeRender() {
   requestAnimationFrame(frame);
 }
 
-const renderer = new OfficeRenderer(canvas, wakeRender, selectAgent, () => openBoard());
+// The office is drawn by the isometric renderer (render.iso.js).
+const renderer = new OfficeIsoRenderer(canvas, wakeRender, selectAgent, () => openBoard());
 requestAnimationFrame(frame);
 
 // fit the office to the space it has (and re-fit on resize / zoom / DPR change)

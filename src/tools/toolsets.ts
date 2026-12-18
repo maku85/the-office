@@ -13,6 +13,8 @@ export interface ToolsetDeps {
   reviewTool?: Tool;
   /** given to every worker: ask the manager a question mid-task */
   askManager?: Tool;
+  /** given to every worker and the manager: leave a request for the human */
+  requestFeature?: Tool;
   /** given to every worker: load a skill playbook on demand */
   useSkill?: Tool;
   /** manager only */
@@ -38,6 +40,7 @@ export function toolsetFor(set: Toolset, deps: ToolsetDeps): Tool[] {
     ...(deps.reviewTool ? [deps.reviewTool] : []),
     ...(deps.askManager ? [deps.askManager] : []),
     ...(deps.useSkill ? [deps.useSkill] : []),
+    ...(deps.requestFeature ? [deps.requestFeature] : []),
   ];
   switch (set) {
     case "manager":
@@ -49,6 +52,7 @@ export function toolsetFor(set: Toolset, deps: ToolsetDeps): Tool[] {
         ...(deps.hireTeam ? [deps.hireTeam] : []),
         ...(deps.hireAgent ? [deps.hireAgent] : []),
         ...(deps.dismissAgent ? [deps.dismissAgent] : []),
+        ...(deps.requestFeature ? [deps.requestFeature] : []),
         ...deps.memoryTools,
       ];
     case "reader":

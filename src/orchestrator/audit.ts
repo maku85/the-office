@@ -25,6 +25,7 @@ const AUDITED = new Set([
   "approval_resolved",
   "cooldown",
   "skill_use",
+  "request",
   "usage",
 ]);
 
@@ -117,6 +118,16 @@ export class AuditLog {
         break;
       case "cooldown":
         this.record("cooldown", "system", { active: e.active, reason: e.reason });
+        break;
+      case "request":
+        this.record("request", e.from, {
+          id: e.id,
+          kind: e.kind,
+          title: e.title,
+          status: e.status,
+          by: e.by,
+          answer: e.answer?.slice(0, 300),
+        });
         break;
       case "skill_use":
         this.record("skill", e.agent, { skill: e.skill, found: e.found });
