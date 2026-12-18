@@ -1,5 +1,6 @@
 node_modules/
 workspace/
+.office-cli/
 temp/
 *.log
 .DS_Store

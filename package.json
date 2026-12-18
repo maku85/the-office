@@ -17,6 +17,7 @@
     "format": "biome check --write .",
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "map": "node scripts/build-layout.mjs",
+    "office": "node --experimental-strip-types --no-warnings scripts/office.ts",
     "ab": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts"
   },
   "dependencies": {

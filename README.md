@@ -386,6 +386,29 @@ written to the asking agents' memory as a decision, so they find it when they re
 Requests are kept in `workspace/.office/requests.json` (they survive a restart) and
 in the audit log. Model text is shown as text, never as HTML.
 
+**Command line** (`pnpm office <command>`, `src/cli/`) — the same office, driven from
+a terminal instead of the page (and by scripts, or by an AI assistant testing it on a
+real server). It is a plain client of the WebSocket the UI uses, plus a background
+start / stop:
+
+```bash
+pnpm office up --profile local        # start the server in the background (a throwaway workspace)
+pnpm office goal "Create projects/landing/index.html …" --timeout 20   # follow it to the end
+pnpm office pending                   # what waits for you: approvals, plans, agents' requests
+pnpm office request <id> accept "ok, next week"
+pnpm office watch                     # stream events;  pnpm office logs · status · down
+```
+
+`goal` prints one line per event on stderr and a summary (status, tasks, reviews,
+meetings, tokens, open requests) on stdout — `--json` for a machine-readable one — and
+exits 0 done · 1 failed · 2 timed out. Approvals are **denied** unless you pass
+`--allow-approvals`; a plan waiting for review is left for a human unless `--approve-plan`.
+`up` reads `.env` like `pnpm start` (so `OFFICE_PROFILE=claude-code` there means your
+subscription) and prints which models will work; `--profile local` runs on Ollama. It
+refuses to start a second server, picks a free port (4317 upward), and `down` only
+signals a pid that still is its own server (checked against the process command line).
+State lives in `.office-cli/` (git-ignored); the web UI can be open on the same server.
+
 **Project recap** — when a goal ends (done or failed) the office emits a
 `goal_recap` and the UI opens a summary: duration, how many agents and models
 worked on it, runs and model turns, tokens (in / out / from cache), the
