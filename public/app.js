@@ -1246,6 +1246,7 @@ function renderSystem() {
     `load ${s.load.join(" ")}`,
     `${s.cores} cores`,
     s.tempC != null ? `${s.tempC}°C` : null,
+    s.thermal ? `thermal ${s.thermal}` : null,
     `office ${rss}`,
   ].filter(Boolean);
   let models = "";

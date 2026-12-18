@@ -1,20 +1,29 @@
 /**
- * A/B the review styles on one goal: `pnpm run ab -- --goal "…" [--runs 2]`.
+ * Benchmark / A/B the office on real models.
  *
- * Runs the same goal with OFFICE_REVIEW_STYLE=peer and =senior, alternating,
- * each time in a fresh throwaway workspace (approvals auto-denied), and
- * compares the recaps: success, duration, tokens, Claude quota, reworks and
- * gate failures. Guard rails stop it early: a total 5h-quota budget for the
- * whole experiment, and a time / token cap per run.
+ *   pnpm run bench                                  the suite (scripts/bench-suite.json), as configured
+ *   pnpm run bench -- --variant base --variant esc:OFFICE_ESCALATE=top --runs 3
+ *   pnpm run ab -- --goal "…" [--runs 2]            one goal, review styles peer vs senior
  *
- *   --goal <text>       the goal (required)
- *   --runs <n>          runs per style (default 2)
- *   --styles a,b        default peer,senior
- *   --max-quota <pts>   stop once the 5h quota rose this many points (default 40)
- *   --max-minutes <n>   abort a run after this long (default 20)
- *   --max-tokens <n>    abort a run past this many tokens in+out (default 2000000)
+ * Every run gets a fresh throwaway workspace and server (approvals auto-denied). A
+ * suite goal counts as *verified* only if it finished AND its output passes the
+ * goal's `expect` checks (files exist, contain the given text) — "done" alone also
+ * counts a model that wrote nothing. Guard rails: a total 5h-quota budget for the
+ * whole experiment, a time / token cap per run.
  *
- * The report is printed and saved to <workspace>/.office/ab/<date>.md.
+ *   --suite <file>       goals as JSON: [{ id, goal, expect: [{ file, contains }] }]
+ *   --goal <text>        one goal instead of a suite
+ *   --only a,b           run only these suite ids
+ *   --variant <spec>     repeatable: "name" or "name:K=V,K=V" (env overrides). Default:
+ *                        with --goal or --styles, one per review style; else "current"
+ *   --styles a,b         shorthand for variants setting OFFICE_REVIEW_STYLE (peer,senior)
+ *   --runs <n>           runs per goal × variant (default 2)
+ *   --max-quota <pts>    stop once the 5h quota rose this many points (default 40)
+ *   --max-minutes <n>    abort a run after this long (default 20)
+ *   --max-tokens <n>     abort a run past this many tokens in+out (default 2000000)
+ *
+ * The server reads .env like `pnpm start`, so the models are whatever it sets. The
+ * report is printed and saved to <workspace>/.office/ab/<date>.md.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -24,6 +33,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import type { GoalRecapEvent, OfficeEvent } from "../src/shared/events.ts";
+import {
+  checkExpect,
+  loadSuite,
+  parseVariant,
+  summarize,
+  type BenchGoal,
+  type RunSummary,
+  type Variant,
+} from "./bench-lib.ts";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -31,27 +49,44 @@ function arg(name: string, fallback?: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 ? process.argv[i + 1] : fallback;
 }
-const goal = arg("goal");
-if (!goal) {
-  console.error('usage: pnpm run ab -- --goal "<goal text>" [--runs 2] [--max-quota 40]');
+const args = (name: string) =>
+  process.argv.flatMap((a, i) =>
+    a === `--${name}` && process.argv[i + 1] ? [process.argv[i + 1]] : [],
+  );
+
+const one = arg("goal");
+const suiteFile = arg("suite");
+if (!one && !suiteFile) {
+  console.error(
+    'usage: pnpm run bench [-- --variant name:K=V …]  |  pnpm run ab -- --goal "<goal text>" [--runs 2]',
+  );
   process.exit(1);
 }
-const runsPerStyle = Math.max(1, Number(arg("runs", "2")));
-const styles = arg("styles", "peer,senior")!
-  .split(",")
-  .map((s) => s.trim());
+let goals: BenchGoal[] = one ? [{ id: "goal", goal: one }] : loadSuite(path.resolve(suiteFile!));
+const only = arg("only");
+if (only) {
+  const ids = new Set(only.split(",").map((s) => s.trim()));
+  goals = goals.filter((g) => ids.has(g.id));
+  if (!goals.length) throw new Error(`--only ${only}: no such goal in the suite`);
+}
+const stylesArg = arg("styles");
+const variants: Variant[] = args("variant").length
+  ? args("variant").map(parseVariant)
+  : one || stylesArg
+    ? (stylesArg ?? "peer,senior")
+        .split(",")
+        .map((s) => ({ name: s.trim(), env: { OFFICE_REVIEW_STYLE: s.trim() } }))
+    : [{ name: "current", env: {} }];
+const runsPer = Math.max(1, Number(arg("runs", "2")));
 const maxQuota = Number(arg("max-quota", "40"));
 const maxMinutes = Number(arg("max-minutes", "20"));
 const maxTokens = Number(arg("max-tokens", "2000000"));
 
-interface RunResult {
-  style: string;
+interface RunResult extends RunSummary {
   n: number;
-  outcome: "done" | "failed" | "aborted";
   reason?: string;
+  checkFails: string[];
   recap?: GoalRecapEvent;
-  gateFails: number;
-  quotaPts?: number;
   workspace: string;
 }
 
@@ -72,10 +107,19 @@ const quotaUsed = () =>
     ? 0
     : Math.round((quotaNow - quotaFirst) * 100);
 
-async function runOnce(style: string, n: number): Promise<RunResult> {
-  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), `office-ab-${style}-`));
+async function runOnce(g: BenchGoal, v: Variant, n: number): Promise<RunResult> {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), `office-bench-${g.id}-${v.name}-`));
   const port = await freePort();
-  const result: RunResult = { style, n, outcome: "aborted", gateFails: 0, workspace };
+  const result: RunResult = {
+    goal: g.id,
+    variant: v.name,
+    n,
+    outcome: "aborted",
+    verified: false,
+    gateFails: 0,
+    checkFails: [],
+    workspace,
+  };
   const child: ChildProcess = spawn(
     process.execPath,
     ["--experimental-strip-types", "--experimental-sqlite", "--no-warnings", "src/main.ts"],
@@ -88,7 +132,7 @@ async function runOnce(style: string, n: number): Promise<RunResult> {
         OFFICE_AUTOTASK: "0",
         OFFICE_APPROVAL_TIMEOUT: "15",
         OFFICE_SYSTEM_POLL_MS: "0",
-        OFFICE_REVIEW_STYLE: style,
+        ...v.env,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -137,7 +181,7 @@ async function runOnce(style: string, n: number): Promise<RunResult> {
       if (e.type === "snapshot") {
         if (!sent) {
           sent = true;
-          ws.send(JSON.stringify({ type: "command", text: goal }));
+          ws.send(JSON.stringify({ type: "command", text: g.goal }));
         }
         return;
       }
@@ -167,14 +211,18 @@ async function runOnce(style: string, n: number): Promise<RunResult> {
     ws.on("error", (err) => finish("aborted", `ws: ${err.message}`));
   });
   await stop();
+
+  const r = result.recap;
+  result.ms = r?.ms;
+  result.inTok = r?.totals.inputTokens;
+  result.outTok = r?.totals.outputTokens;
+  result.reworks = r?.reviews.changesRequested;
+  // a finished goal is merged into the workspace's main checkout: check what it left there
+  if (result.outcome === "done") result.checkFails = checkExpect(workspace, g.expect);
+  result.verified = result.outcome === "done" && !result.checkFails.length;
   return result;
 }
 
-const median = (xs: number[]) => {
-  if (!xs.length) return undefined;
-  const s = [...xs].sort((a, b) => a - b);
-  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-};
 const k = (n?: number) =>
   n === undefined
     ? "—"
@@ -187,67 +235,66 @@ const mins = (ms?: number) => (ms === undefined ? "—" : `${(ms / 60000).toFixe
 
 const results: RunResult[] = [];
 console.log(
-  `A/B: ${styles.join(" vs ")} × ${runsPerStyle} on "${goal.slice(0, 80)}" · budget ${maxQuota} quota pts`,
+  `bench: ${goals.length} goal(s) × ${variants.map((v) => v.name).join(" / ")} × ${runsPer} run(s) · budget ${maxQuota} quota pts`,
 );
-outer: for (let n = 1; n <= runsPerStyle; n++) {
-  for (const style of styles) {
-    console.log(`${stamp()} ▶ ${style} #${n}`);
-    let r: RunResult;
-    try {
-      r = await runOnce(style, n);
-    } catch (err) {
-      console.error(`${stamp()} ✗ ${style} #${n} could not run: ${(err as Error).message}`);
-      break outer;
+// n outermost, variants alternating: a quota stop leaves every variant with as many runs
+outer: for (let n = 1; n <= runsPer; n++)
+  for (const g of goals)
+    for (const v of variants) {
+      console.log(`${stamp()} ▶ ${g.id} · ${v.name} #${n}`);
+      let r: RunResult;
+      try {
+        r = await runOnce(g, v, n);
+      } catch (err) {
+        console.error(
+          `${stamp()} ✗ ${g.id} · ${v.name} #${n} could not run: ${(err as Error).message}`,
+        );
+        break outer;
+      }
+      results.push(r);
+      console.log(
+        `${stamp()} ■ ${g.id} · ${v.name} #${n}: ${r.outcome}${r.reason ? ` (${r.reason})` : ""}` +
+          `${r.outcome === "done" ? (r.verified ? " ✓ verified" : ` ✗ ${r.checkFails.join("; ")}`) : ""} · ` +
+          `${mins(r.ms)} · ${k(r.inTok)} in / ${k(r.outTok)} out · quota +${r.quotaPts ?? "?"} pts · ` +
+          `reworks ${r.reworks ?? "?"} · gate fails ${r.gateFails}`,
+      );
+      if (quotaUsed() > maxQuota) {
+        console.log(`${stamp()} quota budget spent (${quotaUsed()} pts) — stopping`);
+        break outer;
+      }
     }
-    results.push(r);
-    const t = r.recap?.totals;
-    console.log(
-      `${stamp()} ■ ${style} #${n}: ${r.outcome}${r.reason ? ` (${r.reason})` : ""} · ${mins(r.recap?.ms)} · ` +
-        `${k(t?.inputTokens)} in / ${k(t?.outputTokens)} out · quota +${r.quotaPts ?? "?"} pts · ` +
-        `reworks ${r.recap?.reviews.changesRequested ?? "?"} · gate fails ${r.gateFails}`,
-    );
-    if (quotaUsed() > maxQuota) {
-      console.log(`${stamp()} quota budget spent (${quotaUsed()} pts) — stopping`);
-      break outer;
-    }
-  }
-}
 
 // ---- report ----
-const rows = styles.map((style) => {
-  const rs = results.filter((r) => r.style === style);
-  const recaps = rs.map((r) => r.recap).filter((r): r is GoalRecapEvent => !!r);
-  return {
-    style,
-    runs: rs.length,
-    done: rs.filter((r) => r.outcome === "done").length,
-    ms: median(recaps.map((r) => r.ms)),
-    inTok: median(recaps.map((r) => r.totals.inputTokens)),
-    outTok: median(recaps.map((r) => r.totals.outputTokens)),
-    quota: rs.reduce((n, r) => n + (r.quotaPts ?? 0), 0),
-    reworks: median(recaps.map((r) => r.reviews.changesRequested)),
-    gates: rs.reduce((n, r) => n + r.gateFails, 0),
-  };
-});
 const report = [
-  `# A/B review styles — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
+  `# Office bench — ${new Date().toISOString().slice(0, 16).replace("T", " ")}`,
   "",
-  `Goal: ${goal}`,
+  ...goals.map((g) => `- **${g.id}**: ${g.goal}`),
   "",
-  "| style | runs | done | median time | median tokens in / out | quota (5h, total) | median sent back | gate failures |",
-  "|---|--:|--:|--:|--:|--:|--:|--:|",
-  ...rows.map(
+  `Variants: ${variants
+    .map(
+      (v) =>
+        `**${v.name}** ${
+          Object.entries(v.env)
+            .map(([a, b]) => `${a}=${b}`)
+            .join(" ") || "(as configured)"
+        }`,
+    )
+    .join(" · ")}`,
+  "",
+  "| goal | variant | runs | done | verified | median time | median tokens in / out | quota (5h, total) | median sent back | gate failures |",
+  "|---|---|--:|--:|--:|--:|--:|--:|--:|--:|",
+  ...summarize(results).map(
     (r) =>
-      `| ${r.style} | ${r.runs} | ${r.done} | ${mins(r.ms)} | ${k(r.inTok)} / ${k(r.outTok)} | +${r.quota} pts | ${r.reworks ?? "—"} | ${r.gates} |`,
+      `| ${r.goal} | ${r.variant} | ${r.runs} | ${r.done} | ${r.verified} | ${mins(r.ms)} | ${k(r.inTok)} / ${k(r.outTok)} | +${r.quota} pts | ${r.reworks ?? "—"} | ${r.gates} |`,
   ),
   "",
   "## Runs",
   "",
   ...results.map(
     (r) =>
-      `- **${r.style} #${r.n}** — ${r.outcome}${r.reason ? ` (${r.reason})` : ""}, ${mins(r.recap?.ms)}, ` +
-      `${k(r.recap?.totals.inputTokens)} in / ${k(r.recap?.totals.outputTokens)} out, quota +${r.quotaPts ?? "?"}, ` +
-      `workspace \`${r.workspace}\``,
+      `- **${r.goal} · ${r.variant} #${r.n}** — ${r.outcome}${r.reason ? ` (${r.reason})` : ""}` +
+      `${r.checkFails.length ? ` · checks failed: ${r.checkFails.join("; ")}` : ""}, ${mins(r.ms)}, ` +
+      `${k(r.inTok)} in / ${k(r.outTok)} out, quota +${r.quotaPts ?? "?"}, workspace \`${r.workspace}\``,
   ),
   "",
   "Medians over few runs are noisy — read them as a direction, not a verdict.",

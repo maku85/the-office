@@ -245,6 +245,9 @@ export class Office {
     if (s.cpu > config.cpuHigh * 100 * scale) return { over: true, reason: `CPU ${s.cpu}%` };
     if (load > config.loadHigh * scale)
       return { over: true, reason: `load ${s.load[0].toFixed(1)}/${s.cores}c` };
+    // macOS throttles the CPU from "serious" on: more LLM turns only make it hotter
+    if (s.thermal === "serious" || s.thermal === "critical")
+      return { over: true, reason: `thermal ${s.thermal}` };
     return { over: false, reason: "" };
   }
 
@@ -692,7 +695,13 @@ export class Office {
         await this.awaitCapacity(keep);
         const context = await this.recallBlock(`${task.title}\n${task.details}`);
         const project = await this.projectContext(tree);
-        const base = workerPrompt(task, context, this.skills?.resolve(task.skills) ?? "", project);
+        const base = workerPrompt(
+          task,
+          context,
+          this.skills?.resolve(task.skills) ?? "",
+          project,
+          goalText,
+        );
         const prompt = feedback
           ? reworkPrompt(base, feedback)
           : retryNote

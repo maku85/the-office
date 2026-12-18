@@ -147,6 +147,12 @@ export const editFile: Tool = {
     const find = String(args.find ?? "");
     if (!find) throw new Error("edit_file: `find` must not be empty");
     const replace = String(args.replace ?? "");
+    // a no-op "succeeds", so a small model repeats it believing it made progress
+    if (replace === find) {
+      throw new Error(
+        "edit_file: `replace` is identical to `find` — nothing would change. Put the NEW text in `replace`, or stop if the file is already right",
+      );
+    }
     const expected = args.expected_count === undefined ? 1 : Number(args.expected_count);
     if (!Number.isInteger(expected) || expected < 1) {
       throw new Error("edit_file: `expected_count` must be a positive integer");
@@ -161,7 +167,9 @@ export const editFile: Tool = {
 
     const count = original.split(find).length - 1;
     if (count === 0) {
-      throw new Error(`edit_file: \`find\` text is not present in ${args.path}`);
+      throw new Error(
+        `edit_file: \`find\` text is not present in ${args.path}${nearMatch(original, find)}`,
+      );
     }
     if (count !== expected) {
       throw new Error(
@@ -176,6 +184,21 @@ export const editFile: Tool = {
     return `edited ${args.path}: ${expected} replacement(s), ${delta >= 0 ? "+" : ""}${delta} bytes`;
   },
 };
+
+/** Where the file holds the first line of a failed `find` (ignoring indentation), so
+ *  the model can copy the real text instead of retrying the same guess. */
+export function nearMatch(original: string, find: string): string {
+  const first = find
+    .split("\n")
+    .find((l) => l.trim())
+    ?.trim();
+  if (!first) return "";
+  const lines = original.split("\n");
+  const at = lines.findIndex((l) => l.includes(first));
+  if (at < 0) return ` (not even its first line "${first.slice(0, 80)}" — read_file it again)`;
+  const span = Math.max(find.split("\n").length, 1) + 2;
+  return `. The file has its first line here (line ${at + 1}) — copy \`find\` from this exact text:\n${lines.slice(at, at + span).join("\n")}`;
+}
 
 export const appendFile: Tool = {
   name: "append_file",

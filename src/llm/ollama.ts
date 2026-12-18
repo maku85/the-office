@@ -36,7 +36,11 @@ export class OllamaProvider implements Provider {
         stream: false,
         think: this.think,
         keep_alive: this.keepAlive,
-        options: { temperature: 0.4 },
+        options: {
+          temperature: 0.4,
+          ...(config.ollamaNumCtx ? { num_ctx: config.ollamaNumCtx } : {}),
+          ...(config.ollamaNumPredict ? { num_predict: config.ollamaNumPredict } : {}),
+        },
       }),
     });
     if (!res.ok) {
@@ -44,9 +48,16 @@ export class OllamaProvider implements Provider {
     }
     const json = (await res.json()) as {
       message: ChatMessage;
+      done_reason?: string;
       prompt_eval_count?: number;
       eval_count?: number;
     };
+    // a cut-off reply is a half-written tool call: fail it so the task retries with a diagnosis
+    if (json.done_reason === "length") {
+      throw new Error(
+        `ollama ${this.model}: reply cut off at the ${config.ollamaNumPredict}-token cap (likely repeating itself) — write shorter files or split the work`,
+      );
+    }
     const message = json.message;
     if (json.prompt_eval_count != null || json.eval_count != null) {
       message.usage = {

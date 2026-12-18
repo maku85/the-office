@@ -79,6 +79,9 @@ const IN_PAGE = (deviceWidth: number) => `((W) => {
     const t = (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().replace(/\\s+/g, " ");
     return t ? s + ' "' + t.slice(0, 30) + '"' : s;
   };
+  // without it a phone lays the page out ~980px wide, whatever the CSS says
+  if (W < 980 && !document.querySelector('meta[name="viewport"]'))
+    out.push('no <meta name="viewport" content="width=device-width, initial-scale=1"> in <head> — phones render the page at desktop width; add it before changing any CSS');
   const sw = document.documentElement.scrollWidth;
   if (sw > iw + 1) {
     const wide = [...document.body.querySelectorAll("*")]

@@ -74,7 +74,21 @@ test("redundantChecks: a 'verify' task by the reviewer of that work is a second 
   // no dependsOn: redundant only if qa reviews every other task
   const loose = { title: "QA check", assignee: "qa" };
   assert.deepEqual(redundantChecks([build, loose]), [loose]);
-  assert.deepEqual(redundantChecks([spec, build, loose]), [], "the SPEC isn't reviewed by qa");
+  // SPEC / DESIGN are the yardstick, not work to check: depending on them changes nothing
+  assert.deepEqual(redundantChecks([spec, build, loose]), [loose]);
+  const vsSpec = {
+    title: "QA review of build against SPEC",
+    assignee: "qa",
+    dependsOn: ["SPEC e DESIGN", "Build landing"],
+  };
+  assert.deepEqual(redundantChecks([spec, build, vsSpec]), [vsSpec]);
+  // other unreviewed work (a README) still keeps the QA task
+  const readme = { title: "README", assignee: "writer" };
+  assert.deepEqual(
+    redundantChecks([spec, build, readme, loose]),
+    [],
+    "qa doesn't review the README",
+  );
   // work nobody reviews still gets its QA task; non-check titles are never dropped
   assert.deepEqual(
     redundantChecks([

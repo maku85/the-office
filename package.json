@@ -18,7 +18,8 @@
     "check": "pnpm typecheck && pnpm lint && pnpm test",
     "map": "node scripts/build-layout.mjs",
     "office": "node --experimental-strip-types --no-warnings scripts/office.ts",
-    "ab": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts"
+    "ab": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts",
+    "bench": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts --suite scripts/bench-suite.json"
   },
   "dependencies": {
     "ws": "^8.18.0"

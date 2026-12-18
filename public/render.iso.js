@@ -782,19 +782,28 @@
       if (r === LIBRARY_SHELVES[0].r) blob(c + 0.21, r + 0.5, 44, 3, "#58a878"); // a small plant on top
     }
     /** a sofa seen from the front (facing the viewer), two tiles wide */
-    function drawSofa(p) {
-      const x0 = p.c + 0.06;
-      const x1 = p.c + p.w - 0.06;
+    /** seat `i` of the sofa (each seat is its own depth slice, drawn left to right) */
+    function drawSofa(p, i) {
+      const first = i === 0;
+      const last = i === p.w - 1;
+      const x0 = first ? p.c + 0.06 : p.c + i;
+      const x1 = last ? p.c + p.w - 0.06 : p.c + i + 1;
       const y0 = p.r + 0.1;
       const y1 = p.r + 0.92;
-      const mid = (x0 + x1) / 2;
       box(x0, y0, x1, y1, 0, 7, "#8c3a47");
-      box(x0 + 0.22, y0 + 0.28, mid - 0.01, y1 - 0.02, 7, 11, "#b04a58");
-      box(mid + 0.01, y0 + 0.28, x1 - 0.22, y1 - 0.02, 7, 11, "#b04a58");
+      box(
+        x0 + (first ? 0.22 : 0.01),
+        y0 + 0.28,
+        x1 - (last ? 0.22 : 0.01),
+        y1 - 0.02,
+        7,
+        11,
+        "#b04a58",
+      );
       box(x0, y0, x1, y0 + 0.28, 7, 26, "#a04050"); // the back, away from the viewer
-      box(x0, y0 + 0.28, x0 + 0.22, y1, 7, 17, "#9a3a4a"); // arms
-      box(x1 - 0.22, y0 + 0.28, x1, y1, 7, 17, "#9a3a4a");
-      box(x0 + 0.3, y0 + 0.34, x0 + 0.52, y0 + 0.56, 11, 20, "#3fa6a0"); // a cushion
+      if (first) box(x0, y0 + 0.28, x0 + 0.22, y1, 7, 17, "#9a3a4a"); // arms
+      if (last) box(x1 - 0.22, y0 + 0.28, x1, y1, 7, 17, "#9a3a4a");
+      if (first) box(x0 + 0.3, y0 + 0.34, x0 + 0.52, y0 + 0.56, 11, 20, "#3fa6a0"); // a cushion
     }
     /** a plain rug under the lounge, w×h tiles */
     function drawRug(p) {
@@ -1213,30 +1222,23 @@
           g.fillRect(x + colW - 8, y, 3, 5);
         }
       }
+      g.font = "bold 7px ui-monospace, monospace";
+      g.textAlign = "center";
+      g.fillStyle = "#5b5644";
+      const names = ["TO DO", "DOING", "DONE"];
+      for (let i = 0; i < 3; i++)
+        g.fillText(
+          counts[i] ? `${names[i]} ${counts[i]}` : names[i],
+          2 + colW * i + colW / 2,
+          -BOARD_TOP + 7,
+        );
       g.restore();
       void agents;
       void now;
     }
-    /** its headings, on the crisp layer */
+    /** its TASKS tag, on the crisp layer with the other room labels */
     function drawBoardText(tasks, agents, now) {
-      const o = boardOrigin();
-      const w = BOARD.cols * (TW / 2);
-      ctx.save();
-      ctx.transform(1, 0.5, 0, 1, o.x, o.y);
-      ctx.font = "bold 7px ui-monospace, monospace";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#5b5644";
-      const totals = [0, 0, 0];
-      for (const t of tasks.values()) totals[BOARD_BUCKET[t.status] ?? 0]++;
-      const names = ["TO DO", "DOING", "DONE"];
-      const colW = (w - 4) / 3;
-      for (let i = 0; i < 3; i++)
-        ctx.fillText(
-          totals[i] ? `${names[i]} ${totals[i]}` : names[i],
-          2 + colW * i + colW / 2,
-          -BOARD_TOP + 7,
-        );
-      ctx.restore();
+      void tasks;
       const someoneAt = [...agents.values()].some((a) => a.boardUntil && now < a.boardUntil);
       const top = P(BOARD.c0 + BOARD.cols / 2, 1, BOARD_TOP + 8);
       tag(ctx, top.x, top.y, "TASKS", someoneAt ? "#93c5fd" : DIM);
@@ -1616,29 +1618,39 @@
 
       const items = [];
       const add = (key, fn) => items.push({ key, fn });
+      // The north and west walls, and what hangs on them, are behind everything in the
+      // room: they get a pass of their own, so a wide board / window / picture (one
+      // depth key for several tiles) can never be painted over someone standing in front.
+      const backItems = [];
+      const addBack = (key, fn) => backItems.push({ key, fn });
       for (let r = 0; r < ROWS; r++)
         for (let c = 0; c < COLS; c++) {
           const ch = grid[r][c];
-          if (ch === "#" || ch === "w") add(c + r + 1 - 0.01, () => drawWallTile(c, r, ch));
+          if (ch !== "#" && ch !== "w") continue;
+          (r === 0 || c === 0 ? addBack : add)(c + r + 1 - 0.01, () => drawWallTile(c, r, ch));
         }
       // windows: in the north wall left of the first painting, two in the west wall
-      for (const [wall, at, len] of WINDOWS)
-        add(wall === "north" ? at + len + 1 : at + len + 1, () => drawWindow(wall, at, len));
+      for (const [wall, at, len] of WINDOWS) addBack(at + len + 1, () => drawWindow(wall, at, len));
+      addBack(BOARD.c0 + BOARD.cols + 1, () => drawBoardShapes(taskMap, agents, now));
       // wall decor (north wall), after the wall tiles it hangs on
       for (const p of PROPS) {
         // drawn props go by key ("clock", "cactus", …); an image path by its file stem
         const name = propName(p.sprite) || p.sprite;
         const dk = depthKey(p.c, p.r, p.c + p.w, p.r + p.h);
         if (p.c === 0 && p.r > 0 && name.startsWith("small_painting"))
-          add(p.r + p.h + 0.2, () => drawPicture(p.r, p.h, name.endsWith("_2") ? 1 : 0, true));
+          addBack(p.r + p.h + 0.2, () => drawPicture(p.r, p.h, name.endsWith("_2") ? 1 : 0, true));
         else if (p.r === 0 && name) {
-          if (name === "clock") add(p.c + 1.2, () => drawClock(p.c));
+          // after every wall tile it spans
+          const k = p.c + (p.w || 1) + 0.2;
+          if (name === "clock") addBack(k, () => drawClock(p.c));
           else if (name.startsWith("small_painting"))
-            add(p.c + 1.2, () => drawPicture(p.c, p.w, name.endsWith("_2") ? 1 : 0));
+            addBack(k, () => drawPicture(p.c, p.w, name.endsWith("_2") ? 1 : 0));
           else if (PROP_IMG[p.sprite])
-            add(p.c + 1.2, () => hangImage(PROP_IMG[p.sprite], p.c, p.w, 52));
+            addBack(k, () => hangImage(PROP_IMG[p.sprite], p.c, p.w, 52));
         } else if (p.sprite === "sofa")
-          add(p.c + p.r + 1 - 0.4, () => drawSofa(p)); // before whoever sits on it
+          // one slice per seat: a single key can't be both behind whoever walks past
+          // its back and in front of whoever sits on its left
+          for (let i = 0; i < p.w; i++) add(p.c + i + p.r + 1 - 0.4, () => drawSofa(p, i));
         else if (name === "rug") add(-1, () => drawRug(p));
         else if (name === "coffee_table") add(dk, () => drawCoffeeTable(p));
         else if (name === "floor_lamp") add(dk, () => drawFloorLamp(p));
@@ -1744,9 +1756,10 @@
         behaviour.step(petAgent, now, dt, agents);
         add(petAgent.px / PX + petAgent.py / PX, () => drawPet(now));
       } else if (pet) add(petAgent.px / PX + petAgent.py / PX, () => drawPet(now));
+      backItems.sort((p, q2) => p.key - q2.key);
+      for (const it of backItems) it.fn();
       items.sort((p, q2) => p.key - q2.key);
       for (const it of items) it.fn();
-      drawBoardShapes(taskMap, agents, now);
       // evening and night: the room dims (the sky already follows the hour)
       const phase = skyFor(hourNow()).phase;
       if (phase === "night" || phase === "dusk") {

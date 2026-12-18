@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Agent } from "../src/agents/agent.ts";
 import { PermissionBroker } from "../src/orchestrator/permissions.ts";
 import type { Provider } from "../src/llm/provider.ts";
-import type { ModelTier } from "../src/config.ts";
+import { config, type ModelTier } from "../src/config.ts";
 import type { AgentModelEvent, AgentTurnEvent, UsageEvent } from "../src/shared/events.ts";
 import { recordingBus } from "./helpers.ts";
 
@@ -80,6 +80,20 @@ test("escalate moves a light run up to heavy; a pinned agent never switches", as
   assert.deepEqual(pinned.used, ["small"]);
 });
 
+test("OFFICE_ESCALATE=top: a rework of any tier runs on the top model, a first attempt doesn't", async () => {
+  const saved = config.escalateToTop;
+  config.escalateToTop = true;
+  try {
+    const sw = makeAgent(true);
+    await sw.agent.runTask("first try", undefined, { tier: "heavy" });
+    await sw.agent.runTask("rework", undefined, { tier: "heavy", escalate: true });
+    await sw.agent.runTask("rework light", undefined, { escalate: true });
+    assert.deepEqual(sw.used, ["mid", "big", "big"]);
+  } finally {
+    config.escalateToTop = saved;
+  }
+});
+
 test("every model turn emits agent_turn with cost, reasoning and running totals", async () => {
   const { bus, events } = recordingBus();
   const replies = [
@@ -135,4 +149,36 @@ test("agent_state carries a short label, never the whole prompt", async () => {
     .filter((e) => e.type === "agent_state" && e.state === "thinking")
     .map((e) => e.task);
   assert.deepEqual(labels, ["Task from your manager: build the landing page"]);
+});
+
+test("the same failing tool call three times in a row ends the turn early", async () => {
+  const { bus } = recordingBus();
+  let turns = 0;
+  const looping: Provider = {
+    label: "fake:loop",
+    model: "loop",
+    async chat() {
+      turns++;
+      return {
+        role: "assistant",
+        content: "",
+        tool_calls: [{ function: { name: "nope", arguments: { a: 1 } } }],
+      };
+    },
+  };
+  const agent = new Agent({
+    id: "dev",
+    role: "developer",
+    blurb: "codes",
+    desk: "hire_1",
+    systemPrompt: "you code",
+    tools: [],
+    provider: looping,
+    tier: "heavy",
+    bus,
+    broker: new PermissionBroker(bus, []),
+    workspace: "/tmp",
+  });
+  await assert.rejects(agent.runTask("fix it"), /same failing nope call 3 times/);
+  assert.equal(turns, 3, "stopped at the third identical failure, not the step limit");
 });

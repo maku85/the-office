@@ -206,11 +206,13 @@ export function workerPrompt(
   context?: string,
   skills?: string,
   project?: string,
+  goal?: string,
 ): string {
+  // the goal rides along: a terse task ("write SPEC.md") alone leaves a small model to guess the product
   return `Task from your manager: ${task.title}
 
 ${task.details}
-
+${goal ? `\nOVERALL GOAL (your task is one step toward it): ${goal}\n` : ""}
 ${contextSection(skills, "Playbooks for this task — follow them:")}${contextSection(
   project,
   "The project so far (already loaded for you — no need to read these again):",

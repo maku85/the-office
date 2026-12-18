@@ -172,6 +172,13 @@ export const config = {
   /** Ollama `keep_alive` (e.g. "0" to unload after each call, "5m" default).
    *  Set "0" when running two big models on a small machine. */
   ollamaKeepAlive: process.env.OFFICE_OLLAMA_KEEP_ALIVE || undefined,
+  /** Ollama `num_ctx`. Ollama's own default (4096) silently drops the start of a
+   *  longer prompt — system prompt and goal first — and agent prompts pass that
+   *  after a few tool turns. 0 = leave it to Ollama. */
+  ollamaNumCtx: Math.max(0, Number(process.env.OFFICE_OLLAMA_NUM_CTX ?? 8192) || 0),
+  /** Ollama `num_predict`: cap on one reply. A small model stuck repeating itself
+   *  otherwise runs until the context is full (minutes at local speed). 0 = no cap. */
+  ollamaNumPredict: Math.max(0, Number(process.env.OFFICE_OLLAMA_NUM_PREDICT ?? 4096) || 0),
   /** Root of the "company" filesystem. Agents can only touch paths inside this. */
   workspace: path.resolve(process.env.OFFICE_WORKSPACE ?? path.join(process.cwd(), "workspace")),
   /** SQLite file for the persistent office memory. */
@@ -263,6 +270,9 @@ export const config = {
   /** Rework / retry attempts of a light-tier task run on the heavy tier.
    *  OFFICE_ESCALATE=0 keeps every attempt on the task's own tier. */
   escalate: process.env.OFFICE_ESCALATE !== "0",
+  /** OFFICE_ESCALATE=top: a rework / retry runs on the top tier (the manager's model)
+   *  instead — the fix when heavy and light are the same small local model. */
+  escalateToTop: process.env.OFFICE_ESCALATE === "top",
   /** Manager writes a one-line check-in after each task. Off by default: it is a
    *  whole manager run (on the top model) for a log line. OFFICE_CHECK_INS=1. */
   checkIns: process.env.OFFICE_CHECK_INS === "1",

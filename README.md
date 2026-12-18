@@ -187,9 +187,14 @@ demand-driven: asleep when the scene is at rest, ~30 fps while agents stroll or 
 badge / bubble is up, 60 fps only while the camera moves, and ~8 fps while someone
 works and nothing else moves (screens scroll, the coffee steams). The pure parts
 (projection, pathfinding, label fitting, hotspots, movement, particles) run in
-Node and are unit-tested.
+Node and are unit-tested. Depth is a painter's sort by tile, with two rules for what a
+single key gets wrong: the north / west walls and everything hanging on them (board,
+windows, pictures, clock) are drawn in a pass of their own before the room, and a
+multi-seat sofa is drawn one seat per depth slice.
 Desks have monitors that scroll code while their owner is `working`; avatars
-grid-path around the furniture, sit at their desk while busy, wander the room and
+find their way around the furniture (a breadth-first route on the tile grid, then
+smoothed into straight legs wherever a body's width clears everything solid, so
+they cut across the room instead of zig-zagging), sit at their desk while busy, wander the room and
 the break area when idle, walk to the **kanban board** to take a card and to move
 it to done, and sit down around the meeting table for a real discussion (below).
 They carry name / state / progress / speech bubbles, a pulsing badge that stays up
@@ -259,10 +264,28 @@ profile's tier, so mixing works too (`OFFICE_PROFILE=anthropic
 OFFICE_MODEL_LIGHT=qwen3:4b` keeps the cheap work local). Every tier is resolved
 at boot: a missing key stops the office before the first goal.
 
+**Local models in practice** — on an 18 GB Apple Silicon machine, `qwen3:8b` does the
+workers' turns well but plans poorly as the manager (tasks for roles it never hired,
+dependencies on tasks that don't exist) and can loop on a vague rework. The setup that
+held up best keeps the planning and the reworks on Claude and the bulk on the laptop:
+
+```bash
+OFFICE_MODEL_TOP=claude-code:sonnet   # manager: plans + verifies, few tokens
+OFFICE_MODEL_HEAVY=qwen3:8b
+OFFICE_MODEL_LIGHT=qwen3:8b
+OFFICE_ESCALATE=top                   # a rework / retry goes to Sonnet
+OFFICE_MANAGER_REVIEW=off             # optional: skip the final manager check
+```
+
+Ollama gets `num_ctx` 8192 (its 4096 default cut the start of agent prompts) and
+`num_predict` 4096 per reply; both are env settings. Measure a change with `pnpm run
+bench` rather than one run — single runs vary as much as most tweaks do.
+
 The manager picks the worker model **per task** — `assign_task`'s `modelTier`
 (`light` for specs / docs / simple edits, `heavy` for code and debugging); unset =
 the role's usual tier. A rework or retry of a light task runs on heavy
-(`OFFICE_ESCALATE=0` to disable). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
+(`OFFICE_ESCALATE=0` to disable; `OFFICE_ESCALATE=top` sends every rework / retry to
+the top tier instead — e.g. local workers with the manager on Claude). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
 its model. The UI shows the tier on each task and re-tints the avatar on a switch.
 
 **Claude Code runtime (`claude-code:`)** — runs agents on a Claude subscription
@@ -365,6 +388,21 @@ time / token cap, and prints + saves (`<workspace>/.office/ab/`) a table:
 success, median time and tokens, 5h quota spent, reworks, gate failures. Every
 recap also records the settings it ran with.
 
+**Benchmark** — the same runner over a fixed suite (`scripts/bench-suite.json`:
+a one-button page, a validated form, a Node module with tests, a README), with
+any env variants side by side:
+
+```bash
+pnpm run bench                                             # every goal, as .env configures
+pnpm run bench -- --variant base --variant esc:OFFICE_ESCALATE=top --runs 3
+pnpm run bench -- --only hello,signup --runs 1
+```
+
+Each suite goal carries output checks (files that must exist and text they must
+contain); a run counts as **verified** only when the goal finished *and* the merged
+workspace passes them — "done" alone also counts a model that wrote nothing. The
+table gives done / verified per goal × variant plus an `all` row per variant.
+
 **Token savings by default** — no per-task manager check-in (it was a whole
 top-model run for one log line; `OFFICE_CHECK_INS=1` brings it back); the
 end-of-goal status report is built from the task results, not written by the
@@ -459,7 +497,8 @@ provider + failover chains, the MCP client (against a fake stdio server), the
 approval timeout, LLM + task retry, usage accounting, the audit log, the
 deterministic gates (smoke / lint / test-gate / plan-lint) and `create_project`
 skeletons, role toolsets, dynamic hire/dismiss, and the review loop (changes →
-rework → approve, capped). `pnpm test` — 182 checks, a few seconds. End-to-end
+rework → approve, capped), the renderer's pure modules and the benchmark's
+checks. `pnpm test` — about 300 checks, a few seconds. End-to-end
 runs against real Ollama (plan → hand-off → per-task commit → merge → cross-goal
 recall, incl. the manager hiring a designer + QA mid-goal) have been exercised.
 
@@ -525,13 +564,15 @@ shows CPU, RAM (from `vm_stat`), swap (`sysctl vm.swapusage`), load average, thi
 process's RSS, and — from Ollama's `/api/ps` — which models are resident and how
 big they are. Handy on a small box running two local models. Temperature needs a
 helper (`osx-cpu-temp`); Apple Silicon needs `sudo powermetrics`, so it usually
-shows as unavailable.
+shows as unavailable. On macOS the overlay also shows the **thermal state**
+(`nominal` / `fair` / `serious` / `critical`, from `NSProcessInfo` via `osascript`, no
+sudo) — the signal macOS itself throttles the CPU on.
 
 **Load-adaptive pacing** — before each worker / review LLM turn, if the machine
-is over `OFFICE_CPU_HIGH` / `OFFICE_MEM_HIGH` / `OFFICE_LOAD_HIGH` the office
-pauses (`cooldown` event → the idle workers head to the break room; the current
+is over `OFFICE_CPU_HIGH` / `OFFICE_MEM_HIGH` / `OFFICE_LOAD_HIGH`, or the macOS
+thermal state is `serious` or `critical`, the office pauses (`cooldown` event → the idle workers head to the break room; the current
 worker and the manager stay). It resumes once the metrics fall back below those
-thresholds × `OFFICE_COOLDOWN_RESUME`, or after `OFFICE_COOLDOWN_MAX_MS` no
+thresholds × `OFFICE_COOLDOWN_RESUME` (the thermal state back to `fair` or better), or after `OFFICE_COOLDOWN_MAX_MS` no
 matter what — so the flow can never wedge. `OFFICE_LOAD_ADAPT=0` disables it.
 
 
@@ -592,7 +633,7 @@ built-in demo goal on boot).
 | `OFFICE_REVIEW_STYLE` | `peer` | `senior`: light-tier drafts reviewed by a same-role senior on the heavy tier (compare with `pnpm run ab`) |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
-| `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |
+| `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier; `top` = every rework / retry on the top tier; `0` = off |
 | `OFFICE_THINK` | `0` | `1` to keep model thinking traces |
 | `OFFICE_WORKSPACE` | `./workspace` | the "company" filesystem; agents are confined here |
 | `OFFICE_MEMORY_DB` | `<workspace>/.office/memory.db` | SQLite memory file |
@@ -632,6 +673,8 @@ built-in demo goal on boot).
 | `OFFICE_LOAD_HIGH` | `1.5` | load1 ÷ cores threshold |
 | `OFFICE_COOLDOWN_RESUME` | `0.9` | resume once metrics drop below `high × this` |
 | `OFFICE_COOLDOWN_MAX_MS` | `90000` | hard cap on a single cooldown wait |
+| `OFFICE_OLLAMA_NUM_CTX` | `8192` | Ollama context window per call; Ollama's 4096 default truncates agent prompts. `0` = Ollama's default |
+| `OFFICE_OLLAMA_NUM_PREDICT` | `4096` | cap on one Ollama reply; a reply that hits it fails the turn (retried with a diagnosis). `0` = no cap |
 | `OFFICE_OLLAMA_KEEP_ALIVE` | *(Ollama default)* | e.g. `0` to unload each model after use (two big models on a small box) |
 | `OFFICE_GIT` | `auto` | `off` to disable the workspace git repo / worktrees |
 | `OFFICE_KEEP_FAILED_BRANCHES` | `1` | `0` to delete the branch of a failed goal |

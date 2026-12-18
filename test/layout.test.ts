@@ -142,8 +142,14 @@ test("real Chrome: flags horizontal scroll, a cut-off button, overlap and script
       </head><body><main><h1>Hi</h1><a href="#c">Contact</a> <button>Go</button>
       <img src="https://example.com/x.png" alt=""></main></body></html>`,
   );
-  const issues = await makeChromeLayoutChecker(chrome!)([bad, good], [360]);
-  assert.equal(issues.length, 1, JSON.stringify(issues));
+  const noViewport = path.join(dir, "noviewport.html");
+  await fs.writeFile(
+    noViewport,
+    "<!doctype html><html><head></head><body><h1>Hi</h1></body></html>",
+  );
+  const issues = await makeChromeLayoutChecker(chrome!)([bad, good, noViewport], [360]);
+  assert.equal(issues.length, 2, JSON.stringify(issues));
+  assert.match(issues[1].problems.join("\n"), /no <meta name="viewport"/);
   const text = issues[0].problems.join("\n");
   assert.equal(issues[0].page, bad);
   assert.match(text, /horizontal scroll: the page is 900px wide in a 360px viewport/);

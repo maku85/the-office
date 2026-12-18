@@ -156,6 +156,48 @@
   const cx = (c) => c * PX + PX / 2;
   const cy = (r) => r * PX + PX / 2;
 
+  /** Can someone walk straight from tile a's centre to tile b's? Samples the segment
+   *  and keeps a body's half-width clear of anything solid, so a shortcut never
+   *  clips a corner. Tiles a and b themselves don't count (a seat can be the goal). */
+  const BODY = 0.25;
+  function clearLine(a, b) {
+    const ax = a.c + 0.5,
+      ay = a.r + 0.5;
+    const dx = b.c + 0.5 - ax,
+      dy = b.r + 0.5 - ay;
+    const n = Math.ceil(Math.hypot(dx, dy) / 0.1);
+    for (let i = 1; i < n; i++) {
+      const x = ax + (dx * i) / n,
+        y = ay + (dy * i) / n;
+      for (const [ox, oy] of [
+        [-BODY, -BODY],
+        [BODY, -BODY],
+        [-BODY, BODY],
+        [BODY, BODY],
+      ]) {
+        const c = Math.floor(x + ox),
+          r = Math.floor(y + oy);
+        if ((c === a.c && r === a.r) || (c === b.c && r === b.r)) continue;
+        if (!walkable(c, r)) return false;
+      }
+    }
+    return true;
+  }
+  /** A grid route (from bfs) with every waypoint dropped that a straight walk can skip:
+   *  people cut across the room instead of zig-zagging tile by tile. */
+  function smooth(start, path) {
+    const pts = [start, ...path];
+    const out = [];
+    let i = 0;
+    while (i < pts.length - 1) {
+      let j = pts.length - 1;
+      while (j > i + 1 && !clearLine(pts[i], pts[j])) j--;
+      out.push(pts[j]);
+      i = j;
+    }
+    return out;
+  }
+
   ns.world = {
     TILE,
     SCALE,
@@ -183,6 +225,8 @@
     solidAt,
     walkable,
     bfs,
+    clearLine,
+    smooth,
     cx,
     cy,
   };
