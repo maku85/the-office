@@ -26,3 +26,7 @@ export function exists(p: string): Promise<boolean> {
 }
 
 export const tick = (ms = 60): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Poll until `cond` holds (or `ms` pass): for async flows whose timing a slow CI changes. */
+export async function until(cond: () => boolean, ms = 2000): Promise<void> {
+  for (const end = Date.now() + ms; !cond() && Date.now() < end; ) await tick(20);
+}

@@ -12,7 +12,7 @@ import {
 import { Office } from "../src/orchestrator/office.ts";
 import type { AgentLike } from "../src/agents/agent.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir } from "./helpers.ts";
+import { recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 test("changedPages: only HTML touched since the cutoff, skipping .git / node_modules", async () => {
   const dir = await tmpDir("layout");
@@ -99,9 +99,13 @@ test("layout gate: a checker that crashes only warns — it never blocks the tas
   const { office, events, prompts, restore } = await officeWith(async () => {
     throw new Error("Chrome did not start");
   });
+  const skipped = () =>
+    events.some(
+      (e) => e.type === "log" && /layout check skipped: Chrome did not start/.test(e.text),
+    );
   try {
     office.submitGoal("g");
-    await tick(200);
+    await until(skipped);
   } finally {
     restore();
   }

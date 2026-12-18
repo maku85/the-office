@@ -24,7 +24,7 @@ export interface TestRun {
 /** Run `config.testCmd` in `cwd`. Never throws. */
 export async function execTests(cwd: string): Promise<TestRun> {
   try {
-    const { stdout, stderr } = await pexec("/bin/zsh", ["-lc", config.testCmd], {
+    const { stdout, stderr } = await pexec(config.shell, ["-lc", config.testCmd], {
       cwd,
       timeout: config.testTimeoutMs,
       maxBuffer: 2_000_000,
