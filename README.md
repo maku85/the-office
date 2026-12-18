@@ -262,7 +262,8 @@ at boot: a missing key stops the office before the first goal.
 The manager picks the worker model **per task** — `assign_task`'s `modelTier`
 (`light` for specs / docs / simple edits, `heavy` for code and debugging); unset =
 the role's usual tier. A rework or retry of a light task runs on heavy
-(`OFFICE_ESCALATE=0` to disable). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
+(`OFFICE_ESCALATE=0` to disable; `OFFICE_ESCALATE=top` sends every rework / retry to
+the top tier instead — e.g. local workers with the manager on Claude). A role pinned with `OFFICE_MODEL_<ROLE>` keeps
 its model. The UI shows the tier on each task and re-tints the avatar on a switch.
 
 **Claude Code runtime (`claude-code:`)** — runs agents on a Claude subscription
@@ -525,13 +526,15 @@ shows CPU, RAM (from `vm_stat`), swap (`sysctl vm.swapusage`), load average, thi
 process's RSS, and — from Ollama's `/api/ps` — which models are resident and how
 big they are. Handy on a small box running two local models. Temperature needs a
 helper (`osx-cpu-temp`); Apple Silicon needs `sudo powermetrics`, so it usually
-shows as unavailable.
+shows as unavailable. On macOS the overlay also shows the **thermal state**
+(`nominal` / `fair` / `serious` / `critical`, from `NSProcessInfo` via `osascript`, no
+sudo) — the signal macOS itself throttles the CPU on.
 
 **Load-adaptive pacing** — before each worker / review LLM turn, if the machine
-is over `OFFICE_CPU_HIGH` / `OFFICE_MEM_HIGH` / `OFFICE_LOAD_HIGH` the office
-pauses (`cooldown` event → the idle workers head to the break room; the current
+is over `OFFICE_CPU_HIGH` / `OFFICE_MEM_HIGH` / `OFFICE_LOAD_HIGH`, or the macOS
+thermal state is `serious` or `critical`, the office pauses (`cooldown` event → the idle workers head to the break room; the current
 worker and the manager stay). It resumes once the metrics fall back below those
-thresholds × `OFFICE_COOLDOWN_RESUME`, or after `OFFICE_COOLDOWN_MAX_MS` no
+thresholds × `OFFICE_COOLDOWN_RESUME` (the thermal state back to `fair` or better), or after `OFFICE_COOLDOWN_MAX_MS` no
 matter what — so the flow can never wedge. `OFFICE_LOAD_ADAPT=0` disables it.
 
 
@@ -592,7 +595,7 @@ built-in demo goal on boot).
 | `OFFICE_REVIEW_STYLE` | `peer` | `senior`: light-tier drafts reviewed by a same-role senior on the heavy tier (compare with `pnpm run ab`) |
 | `OFFICE_MANAGER_REVIEW` | `all` with a profile, else `off` | `tasks` / `final` / `all` / `off` — what the manager verifies |
 | `OFFICE_FINAL_REVIEW_ROUNDS` | `1` | fix-up rounds after a rejected final review before the goal fails |
-| `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier |
+| `OFFICE_ESCALATE` | `1` | rework / retry of a light-tier task runs on the heavy tier; `top` = every rework / retry on the top tier; `0` = off |
 | `OFFICE_THINK` | `0` | `1` to keep model thinking traces |
 | `OFFICE_WORKSPACE` | `./workspace` | the "company" filesystem; agents are confined here |
 | `OFFICE_MEMORY_DB` | `<workspace>/.office/memory.db` | SQLite memory file |
@@ -632,6 +635,8 @@ built-in demo goal on boot).
 | `OFFICE_LOAD_HIGH` | `1.5` | load1 ÷ cores threshold |
 | `OFFICE_COOLDOWN_RESUME` | `0.9` | resume once metrics drop below `high × this` |
 | `OFFICE_COOLDOWN_MAX_MS` | `90000` | hard cap on a single cooldown wait |
+| `OFFICE_OLLAMA_NUM_CTX` | `8192` | Ollama context window per call; Ollama's 4096 default truncates agent prompts. `0` = Ollama's default |
+| `OFFICE_OLLAMA_NUM_PREDICT` | `4096` | cap on one Ollama reply; a reply that hits it fails the turn (retried with a diagnosis). `0` = no cap |
 | `OFFICE_OLLAMA_KEEP_ALIVE` | *(Ollama default)* | e.g. `0` to unload each model after use (two big models on a small box) |
 | `OFFICE_GIT` | `auto` | `off` to disable the workspace git repo / worktrees |
 | `OFFICE_KEEP_FAILED_BRANCHES` | `1` | `0` to delete the branch of a failed goal |

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { config } from "../config.ts";
 import type { Bus } from "./bus.ts";
+import type { ThermalState } from "../shared/events.ts";
 
 const pexec = promisify(execFile);
 
@@ -52,6 +53,14 @@ export function parseSwap(stdout: string): { usedMB: number; totalMB: number } |
   return { usedMB: Math.round(+used), totalMB: Math.round(+total) };
 }
 
+const THERMAL: ThermalState[] = ["nominal", "fair", "serious", "critical"];
+
+/** NSProcessInfo.thermalState (0–3, printed by osascript) → its name. */
+export function parseThermalState(stdout: string): ThermalState | null {
+  const t = stdout.trim();
+  return /^[0-3]$/.test(t) ? THERMAL[Number(t)] : null;
+}
+
 /* ---------- collectors (best-effort, never throw) ---------- */
 
 async function readMem(): Promise<{ usedMB: number; totalMB: number }> {
@@ -81,6 +90,26 @@ async function readTemp(): Promise<number | null> {
     const { stdout } = await pexec("osx-cpu-temp", [], { timeout: 2000 });
     const n = Number(/([\d.]+)/.exec(stdout)?.[1]);
     return Number.isFinite(n) && n > 1 ? Math.round(n) : null;
+  } catch {
+    return null;
+  }
+}
+
+// shortcut: macOS only; Linux could read /sys/class/thermal if someone runs it there
+async function readThermal(): Promise<ThermalState | null> {
+  if (os.platform() !== "darwin") return null;
+  try {
+    const { stdout } = await pexec(
+      "osascript",
+      [
+        "-l",
+        "JavaScript",
+        "-e",
+        'ObjC.import("Foundation"); $.NSProcessInfo.processInfo.thermalState',
+      ],
+      { timeout: 3000 },
+    );
+    return parseThermalState(stdout);
   } catch {
     return null;
   }
@@ -117,10 +146,11 @@ export function startSystemMonitor(bus: Bus, intervalMs = config.systemPollMs): 
     const cpu = cpuPercent(last, now);
     last = now;
 
-    const [mem, swap, tempC, models] = await Promise.all([
+    const [mem, swap, tempC, thermal, models] = await Promise.all([
       readMem(),
       readSwap(),
       readTemp(),
+      readThermal(),
       readOllamaModels(),
     ]);
 
@@ -135,6 +165,7 @@ export function startSystemMonitor(bus: Bus, intervalMs = config.systemPollMs): 
       swapUsedMB: swap?.usedMB ?? null,
       swapTotalMB: swap?.totalMB ?? null,
       tempC,
+      thermal,
       models,
       platform: `${os.platform()} ${os.arch()}`,
       uptimeS: Math.round(os.uptime()),

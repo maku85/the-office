@@ -22,6 +22,9 @@ They are the only tools you have: use them for every file operation, with paths
 relative to the workspace root.`;
 import type { Bus } from "../orchestrator/bus.ts";
 import type { PermissionBroker } from "../orchestrator/permissions.ts";
+
+/** The same tool call (name + args) failing this many times in a row ends the turn. */
+const SAME_FAIL_LIMIT = 3;
 import type { OfficeEvent } from "../shared/events.ts";
 
 export interface AgentOptions {
@@ -80,13 +83,14 @@ export class Agent implements AgentLike {
     this.shownModel = opts.provider.model;
   }
 
-  /** The provider for one run: the requested tier (escalated a step on rework)
+  /** The provider for one run: the requested tier (escalated on rework: a step, or to top)
    *  when this agent can switch tiers, else its own provider. */
   private providerForRun(run: RunOptions): Provider {
     const { providerFor, tier: own } = this.opts;
     if (!providerFor) return this.opts.provider;
     let tier: ModelTier | undefined = run.tier ?? own;
-    if (run.escalate && tier === "light") tier = "heavy";
+    if (run.escalate && config.escalateToTop) tier = "top";
+    else if (run.escalate && tier === "light") tier = "heavy";
     return tier && tier !== own ? providerFor(tier) : this.opts.provider;
   }
 
@@ -215,6 +219,8 @@ export class Agent implements AgentLike {
     const stepLimit = this.opts.maxTurns ?? config.maxIterations;
     let activeModel = provider.model;
     let emptyReplies = 0;
+    let lastFail = "";
+    let failStreak = 0;
     try {
       // a runtime with its own tool loop (Claude Code): hand over the task and
       // serve this agent's tools over MCP
@@ -321,7 +327,7 @@ export class Agent implements AgentLike {
         for (const call of calls) {
           const callId = call.id ?? randomUUID();
           const name = call.function.name;
-          const { output } = await executeTool(
+          const { ok, output } = await executeTool(
             tools,
             name,
             call.function.arguments ?? {},
@@ -329,6 +335,15 @@ export class Agent implements AgentLike {
             callId,
           );
           messages.push({ role: "tool", tool_name: name, tool_call_id: callId, content: output });
+          // a small model can retry one failing call until the step limit; cut it short
+          const sig = `${name} ${JSON.stringify(call.function.arguments ?? {})}`;
+          failStreak = !ok && sig === lastFail ? failStreak + 1 : ok ? 0 : 1;
+          lastFail = ok ? "" : sig;
+          if (failStreak >= SAME_FAIL_LIMIT) {
+            throw new Error(
+              `repeated the same failing ${name} call ${SAME_FAIL_LIMIT} times: ${output.slice(0, 200)}`,
+            );
+          }
         }
 
         this.emit({ type: "agent_state", agent: id, state: "thinking", task: label });

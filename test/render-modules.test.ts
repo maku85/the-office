@@ -74,6 +74,32 @@ test("bfs: already there → empty path; unreachable → empty path; steps are 4
   }
 });
 
+test("smooth: straight legs that never cross a blocked tile, ending where bfs ends", () => {
+  const start = { c: world.DOOR.c, r: world.DOOR.r };
+  let shorter = 0;
+  for (const [id, d] of Object.entries(world.DESKS) as Array<[string, any]>) {
+    const grid = world.bfs(start, { c: d.seatC, r: d.seatR });
+    const legs = world.smooth(start, grid);
+    assert.deepEqual(legs.at(-1), grid.at(-1), `${id}: same destination`);
+    assert.ok(legs.length <= grid.length);
+    if (legs.length < grid.length) shorter++;
+    let prev = start;
+    for (const p of legs) {
+      const adjacent = Math.abs(p.c - prev.c) + Math.abs(p.r - prev.r) === 1;
+      assert.ok(
+        adjacent || world.clearLine(prev, p),
+        `${id}: leg ${prev.c},${prev.r}→${p.c},${p.r} is blocked`,
+      );
+      prev = p;
+    }
+  }
+  assert.ok(shorter > 0, "at least one route cuts across the room");
+  // straight through the meeting table: not a shortcut
+  const T = world.TABLE;
+  assert.equal(world.clearLine({ c: T.c0 - 1, r: T.r0 }, { c: T.c1 + 1, r: T.r0 }), false);
+  assert.deepEqual(world.smooth(start, []), []);
+});
+
 test("solidAt / walkable: walls, desks and the map edge block; the door and floor don't", () => {
   const { grid, COLS, ROWS } = world;
   assert.equal(world.solidAt(-1, 0), true);

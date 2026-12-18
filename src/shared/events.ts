@@ -298,6 +298,8 @@ export interface CooldownEvent {
   keep: AgentId[];
 }
 
+export type ThermalState = "nominal" | "fair" | "serious" | "critical";
+
 export interface SystemStatsEvent {
   type: "system";
   cpu: number; // %
@@ -309,6 +311,8 @@ export interface SystemStatsEvent {
   swapUsedMB: number | null;
   swapTotalMB: number | null;
   tempC: number | null;
+  /** macOS thermal pressure (no sudo needed, unlike a °C reading); null elsewhere */
+  thermal: ThermalState | null;
   models: Array<{ name: string; sizeMB: number; vramMB: number }>;
   platform: string;
   uptimeS: number;

@@ -5,8 +5,9 @@ import * as path from "node:path";
 import { Office } from "../src/orchestrator/office.ts";
 import { Memory, type EmbedFn } from "../src/orchestrator/memory.ts";
 import { makeAssignTask } from "../src/tools/assign.ts";
+import { makeReviewTool } from "../src/tools/review.ts";
 import type { AgentLike } from "../src/agents/agent.ts";
-import type { GoalUpdateEvent, TaskUpdateEvent } from "../src/shared/events.ts";
+import type { GoalUpdateEvent, TaskUpdateEvent, ThermalState } from "../src/shared/events.ts";
 import type { Bus } from "../src/orchestrator/bus.ts";
 import { config } from "../src/config.ts";
 import { recordingBus, tick, tmpDir } from "./helpers.ts";
@@ -77,7 +78,9 @@ function fakeReviewer(office: Office, script: Array<"approve" | "changes">): Age
 const taskStatuses = (events: unknown[]): string[] =>
   (events as TaskUpdateEvent[]).filter((e) => e.type === "task_update").map((e) => e.status);
 
-const sysEvent = (over: { cpu?: number; memUsedMB?: number; load1?: number } = {}) => ({
+const sysEvent = (
+  over: { cpu?: number; memUsedMB?: number; load1?: number; thermal?: ThermalState } = {},
+) => ({
   type: "system" as const,
   cpu: over.cpu ?? 5,
   cores: 10,
@@ -88,6 +91,7 @@ const sysEvent = (over: { cpu?: number; memUsedMB?: number; load1?: number } = {
   swapUsedMB: 0,
   swapTotalMB: 4_000,
   tempC: null,
+  thermal: over.thermal ?? "nominal",
   models: [],
   platform: "test",
   uptimeS: 1,
@@ -278,6 +282,7 @@ test("tasks run high-priority first, respecting dependsOn", async () => {
   const { bus } = recordingBus();
   const office = new Office(bus, null, null);
   const order: string[] = [];
+  const prompts: string[] = [];
   const bob: AgentLike = {
     id: "bob",
     describe: () => "bob",
@@ -285,6 +290,7 @@ test("tasks run high-priority first, respecting dependsOn", async () => {
       // workerPrompt starts with "Task from your manager: <title>"
       const m = prompt.match(/Task from your manager:\s*(.+)/);
       order.push((m?.[1] ?? prompt).trim());
+      prompts.push(prompt);
       return "done";
     },
   };
@@ -298,10 +304,11 @@ test("tasks run high-priority first, respecting dependsOn", async () => {
     workers: [bob],
   });
 
-  office.submitGoal("g");
+  office.submitGoal("ship the widget");
   await tick(150);
 
   assert.deepEqual(order, ["urgent", "spec", "build", "polish"]);
+  for (const p of prompts) assert.match(p, /OVERALL GOAL[^\n]*: ship the widget/);
 });
 
 test("an unmet dependency does not stall the goal", async () => {
@@ -1308,4 +1315,37 @@ test("cheap defaults: no check-ins, a plain status report, light-tier reviews, t
     (report as { text: string }).text,
     /^2\/2 task\(s\) done\.\n✓ Build landing \(bob\) — built it\./,
   );
+});
+
+test("submit_review: 'approve' with a numbered problem list counts as changes", async () => {
+  const seen: string[] = [];
+  const fake = { recordReview: (v: string) => seen.push(v) } as unknown as Office;
+  const tool = makeReviewTool(fake);
+  const ctx = {} as Parameters<typeof tool.run>[1];
+  await tool.run({ verdict: "approve", feedback: "1. time format wrong — index.html" }, ctx);
+  await tool.run({ verdict: "approve", feedback: "looks good" }, ctx);
+  await tool.run({ verdict: "request_changes", feedback: "1. x — y" }, ctx);
+  assert.deepEqual(seen, ["changes", "approve", "changes"]);
+});
+
+test("load adapt: a 'serious' thermal state pauses the team until it cools to 'fair'", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  const bobLog: string[] = [];
+  office.setTeam({
+    manager: fakeManager(office, [{ to: "bob", title: "t" }]),
+    workers: [fakeWorker("bob", bobLog)],
+  });
+
+  bus.emit(sysEvent({ thermal: "serious" }));
+  office.submitGoal("g");
+  await tick(40);
+  assert.ok(
+    events.some((e) => e.type === "cooldown" && e.active && /thermal serious/.test(e.reason)),
+  );
+  assert.equal(bobLog.length, 0, "worker waits while the machine is hot");
+
+  bus.emit(sysEvent({ thermal: "fair" }));
+  await tick(40);
+  assert.equal(bobLog.length, 1, "worker ran once it cooled down");
 });

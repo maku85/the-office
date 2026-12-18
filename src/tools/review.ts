@@ -29,14 +29,18 @@ export function makeReviewTool(office: Office): Tool {
       required: ["verdict"],
     },
     async run(args) {
-      const changes = args.verdict === "request_changes";
       const feedback = typeof args.feedback === "string" ? args.feedback.trim() : "";
+      // a numbered problem list is a request for changes, whatever the verdict says
+      const listsProblems = /^\s*1[.)]\s/m.test(feedback);
+      const changes = args.verdict === "request_changes" || listsProblems;
       const suggestions = typeof args.suggestions === "string" ? args.suggestions.trim() : "";
       office.recordReview(
         changes ? "changes" : "approve",
         feedback || undefined,
         suggestions || undefined,
       );
+      if (changes && args.verdict !== "request_changes")
+        return "recorded: changes requested (your feedback lists problems — approve means none)";
       return changes ? "recorded: changes requested" : "recorded: approved";
     },
   };

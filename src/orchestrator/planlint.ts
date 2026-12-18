@@ -56,19 +56,23 @@ export function validatePlan(
   return warnings;
 }
 
+const SPEC_ROLE = /^(analyst|designer)$/i;
+
 /** Titles that read as "check someone else's work". */
 const CHECK_TITLE = /\b(verif\w*|qa|review\w*|revision\w*|controll\w*|check\w*|test\w*)\b/i;
 
 /**
  * Plan tasks that only re-check work their assignee already reviews: assigned
  * to someone who is the `reviewedBy` of the work it depends on (or, with no
- * dependencies, of every other task), with a "verify / QA / check" title. The
+ * dependencies, of every other task), with a "verify / QA / check" title.
+ * SPEC / DESIGN tasks don't count either way: they are the yardstick. The
  * review already is that check — running it again doubles the cost.
  */
 export function redundantChecks<T extends PlanTask & { reviewedBy?: string }>(tasks: T[]): T[] {
   return tasks.filter((t) => {
     if (!CHECK_TITLE.test(t.title)) return false;
-    const others = tasks.filter((o) => o !== t);
+    // SPEC / DESIGN are what a check measures against, not work it checks
+    const others = tasks.filter((o) => o !== t && !SPEC_ROLE.test(o.assignee));
     const deps = t.dependsOn?.length
       ? others.filter((o) => t.dependsOn!.some((d) => d.toLowerCase() === o.title.toLowerCase()))
       : others.filter((o) => o.assignee !== t.assignee);

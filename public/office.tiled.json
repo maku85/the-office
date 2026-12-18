@@ -430,8 +430,8 @@
      "type": "desk",
      "visible": true,
      "rotation": 0,
-     "x": 104,
-     "y": 168,
+     "x": 56,
+     "y": 72,
      "width": 0,
      "height": 0,
      "point": true,
@@ -439,7 +439,7 @@
       {
        "name": "face",
        "type": "string",
-       "value": "down"
+       "value": "up"
       }
      ]
     },
@@ -449,8 +449,8 @@
      "type": "desk",
      "visible": true,
      "rotation": 0,
-     "x": 152,
-     "y": 168,
+     "x": 88,
+     "y": 72,
      "width": 0,
      "height": 0,
      "point": true,
@@ -458,7 +458,7 @@
       {
        "name": "face",
        "type": "string",
-       "value": "down"
+       "value": "up"
       }
      ]
     },
@@ -468,8 +468,8 @@
      "type": "desk",
      "visible": true,
      "rotation": 0,
-     "x": 200,
-     "y": 168,
+     "x": 120,
+     "y": 72,
      "width": 0,
      "height": 0,
      "point": true,
@@ -477,7 +477,7 @@
       {
        "name": "face",
        "type": "string",
-       "value": "down"
+       "value": "up"
       }
      ]
     },
@@ -1164,10 +1164,10 @@
      "type": "zone",
      "visible": true,
      "rotation": 0,
-     "x": 80,
-     "y": 144,
-     "width": 144,
-     "height": 48,
+     "x": 48,
+     "y": 64,
+     "width": 80,
+     "height": 32,
      "properties": [
       {
        "name": "label",

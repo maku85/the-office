@@ -20,6 +20,8 @@
     TABLE,
     walkable,
     bfs,
+    smooth,
+    PX,
     cx,
     cy,
   } = ns.world;
@@ -260,7 +262,8 @@
     const gk = goal.c + "," + goal.r;
     if (gk !== a.goalKey) {
       a.goalKey = gk;
-      a.path = bfs({ c: a.col, r: a.row }, { c: goal.c, r: goal.r });
+      const from = { c: a.col, r: a.row };
+      a.path = smooth(from, bfs(from, { c: goal.c, r: goal.r }));
     }
     const speed = 3.4 * (dt / 16.7);
     if (a.path.length) {
@@ -280,6 +283,10 @@
       } else {
         a.px += (ddx / dist) * speed;
         a.py += (ddy / dist) * speed;
+        // a straight leg crosses several tiles: keep col/row on the one underfoot, so a
+        // re-route mid-leg starts from where they really are
+        a.col = Math.floor(a.px / PX);
+        a.row = Math.floor(a.py / PX);
       }
       a.moving = true;
       a.animT += dt;

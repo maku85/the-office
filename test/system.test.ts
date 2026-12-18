@@ -4,6 +4,7 @@ import {
   cpuPercent,
   parseVmStat,
   parseSwap,
+  parseThermalState,
   startSystemMonitor,
 } from "../src/orchestrator/system.ts";
 import { recordingBus } from "./helpers.ts";
@@ -58,4 +59,12 @@ test("interval 0 disables the monitor", () => {
   const stop = startSystemMonitor(bus, 0);
   stop();
   assert.ok(!events.some((e) => e.type === "system"));
+});
+
+test("parseThermalState maps NSProcessInfo.thermalState 0–3, anything else is null", () => {
+  assert.equal(parseThermalState("0\n"), "nominal");
+  assert.equal(parseThermalState("2"), "serious");
+  assert.equal(parseThermalState("3"), "critical");
+  assert.equal(parseThermalState(""), null);
+  assert.equal(parseThermalState("execution error"), null);
 });

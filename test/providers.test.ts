@@ -9,6 +9,7 @@ import {
   parseSpec,
 } from "../src/llm/index.ts";
 import { FailoverProvider } from "../src/llm/failover.ts";
+import { OllamaProvider } from "../src/llm/ollama.ts";
 import { config } from "../src/config.ts";
 
 test("modelForRole: tier maps to its model, override wins, no tier = default", () => {
@@ -141,5 +142,27 @@ test("the manager runs on the top tier; modelForTier maps all three", () => {
     assert.equal(buildManagerProvider(makeProviderPool()).label, "ollama:big-model");
   } finally {
     config.modelTop = prev;
+  }
+});
+
+test("ollama: sends num_ctx / num_predict, and a reply cut off at the cap throws", async () => {
+  const realFetch = globalThis.fetch;
+  let body: { options?: Record<string, number> } = {};
+  let doneReason = "stop";
+  globalThis.fetch = (async (_url: string, init: { body: string }) => {
+    body = JSON.parse(init.body);
+    return new Response(
+      JSON.stringify({ message: { role: "assistant", content: "hi" }, done_reason: doneReason }),
+    );
+  }) as typeof fetch;
+  try {
+    const p = new OllamaProvider({ host: "http://x", model: "m" });
+    assert.equal((await p.chat([{ role: "user", content: "q" }])).content, "hi");
+    assert.equal(body.options?.num_ctx, config.ollamaNumCtx);
+    assert.equal(body.options?.num_predict, config.ollamaNumPredict);
+    doneReason = "length";
+    await assert.rejects(p.chat([{ role: "user", content: "q" }]), /cut off/);
+  } finally {
+    globalThis.fetch = realFetch;
   }
 });

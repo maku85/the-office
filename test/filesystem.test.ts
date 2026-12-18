@@ -169,3 +169,33 @@ test("run_tests confines its `dir` to the workspace", async () => {
   const { ctx } = await ctxWith([]);
   await assert.rejects(() => makeRunTests().run({ dir: "../.." }, ctx), /escapes the workspace/);
 });
+
+test("edit_file: a missed `find` shows where its first line really is", async () => {
+  const { ctx } = await ctxWith(["projects/"]);
+  await writeFile.run(
+    { path: "projects/a.html", content: "<div>\n    <p id=t></p>\n</div>\n" },
+    ctx,
+  );
+  await assert.rejects(
+    () =>
+      editFile.run({ path: "projects/a.html", find: "<p id=t></p>\n </div>", replace: "x" }, ctx),
+    /line 2\)[\s\S]*\n {4}<p id=t><\/p>\n<\/div>/,
+  );
+  await assert.rejects(
+    () => editFile.run({ path: "projects/a.html", find: "nowhere", replace: "x" }, ctx),
+    /read_file it again/,
+  );
+});
+
+test("edit_file refuses a no-op edit (replace === find)", async () => {
+  const { ctx } = await ctxWith(["projects/"]);
+  await writeFile.run({ path: "projects/a.html", content: "<script></script>" }, ctx);
+  await assert.rejects(
+    () =>
+      editFile.run(
+        { path: "projects/a.html", find: "<script></script>", replace: "<script></script>" },
+        ctx,
+      ),
+    /identical/,
+  );
+});
