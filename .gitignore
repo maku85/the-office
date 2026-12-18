@@ -1,12 +1,16 @@
 node_modules/
 workspace/
+temp/
 *.log
 .DS_Store
 .env
 
-# markdown files
-*.md
-!README.md
-
 # local MCP server config (may contain paths/keys)
 mcp.config.json
+
+# agent files and private notes: local only
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/settings.local.json
+notes/

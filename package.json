@@ -13,8 +13,9 @@
     "dev": "node --env-file-if-exists=.env --watch --experimental-strip-types --experimental-sqlite --no-warnings src/main.ts",
     "test": "node --experimental-strip-types --experimental-sqlite --no-warnings --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "lint": "biome check",
-    "format": "biome check --write",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm typecheck && pnpm lint && pnpm test",
     "map": "node scripts/build-layout.mjs",
     "ab": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts"
   },
