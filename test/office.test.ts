@@ -395,11 +395,14 @@ test("the smoke gate sends a broken page back, then fails the task past maxRevis
 
   try {
     office.submitGoal("smoke goal");
-    // each attempt runs the page in an isolated child: slow on a CI runner
-    await until(() =>
-      (events as TaskUpdateEvent[]).some(
-        (e) => e.type === "task_update" && e.title === "build the page" && e.status === "failed",
-      ),
+    // each attempt runs the smoke child and, where Chrome exists, the layout gate:
+    // seconds per attempt on a CI runner
+    await until(
+      () =>
+        (events as TaskUpdateEvent[]).some(
+          (e) => e.type === "task_update" && e.title === "build the page" && e.status === "failed",
+        ),
+      30_000,
     );
 
     assert.equal(attempts, config.maxRevisions + 1, "one initial run + maxRevisions reworks");
