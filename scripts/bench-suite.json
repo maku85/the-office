@@ -1,0 +1,40 @@
+[
+  {
+    "id": "hello",
+    "goal": "Create projects/hello/index.html: a single page with a heading 'Hello Office' and a button that shows the current time when clicked.",
+    "expect": [
+      {
+        "file": "projects/hello/index.html",
+        "contains": ["Hello Office", "<button", "name=\"viewport\"", "Date"]
+      }
+    ]
+  },
+  {
+    "id": "signup",
+    "goal": "Create projects/signup/index.html: a signup form with name, email and password fields. Validate in the browser without submitting: an invalid email or a password shorter than 8 characters shows an error message next to that field.",
+    "expect": [
+      {
+        "file": "projects/signup/index.html",
+        "contains": ["<form", "type=\"email\"", "type=\"password\"", "8", "name=\"viewport\""]
+      }
+    ]
+  },
+  {
+    "id": "slugify",
+    "goal": "Create a small Node.js module in projects/slugify/: index.js exports a function slugify(text) that lowercases, strips accents and turns runs of non-alphanumeric characters into single dashes (no leading or trailing dash). Add projects/slugify/slugify.test.js with node:test cases for those rules.",
+    "expect": [
+      { "file": "projects/slugify/index.js", "contains": ["slugify", "export"] },
+      { "file": "projects/slugify/slugify.test.js", "contains": ["node:test", "slugify"] }
+    ]
+  },
+  {
+    "id": "readme",
+    "goal": "Write projects/pomodoro/README.md: the user guide for a command-line Pomodoro timer called 'tomato' — install with npm, start a 25-minute session, take a 5-minute break, and change both lengths with flags. Usage examples in code blocks.",
+    "expect": [
+      {
+        "file": "projects/pomodoro/README.md",
+        "contains": ["tomato", "npm", "25", "5", "```"]
+      }
+    ]
+  }
+]
