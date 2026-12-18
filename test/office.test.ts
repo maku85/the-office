@@ -10,7 +10,7 @@ import type { AgentLike } from "../src/agents/agent.ts";
 import type { GoalUpdateEvent, TaskUpdateEvent, ThermalState } from "../src/shared/events.ts";
 import type { Bus } from "../src/orchestrator/bus.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir } from "./helpers.ts";
+import { recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 interface PlanItem {
   to: string;
@@ -395,7 +395,12 @@ test("the smoke gate sends a broken page back, then fails the task past maxRevis
 
   try {
     office.submitGoal("smoke goal");
-    await tick(150);
+    // each attempt runs the page in an isolated child: slow on a CI runner
+    await until(() =>
+      (events as TaskUpdateEvent[]).some(
+        (e) => e.type === "task_update" && e.title === "build the page" && e.status === "failed",
+      ),
+    );
 
     assert.equal(attempts, config.maxRevisions + 1, "one initial run + maxRevisions reworks");
     const statuses = (events as TaskUpdateEvent[])
