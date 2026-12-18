@@ -442,7 +442,13 @@ test("the lint gate sends unparseable JS back, then fails the task past maxRevis
 
   try {
     office.submitGoal("lint goal");
-    await tick(150);
+    await until(
+      () =>
+        (events as TaskUpdateEvent[]).some(
+          (e) => e.type === "task_update" && e.status === "failed",
+        ),
+      30_000,
+    );
 
     assert.equal(attempts, config.maxRevisions + 1, "one initial run + maxRevisions reworks");
     assert.ok(

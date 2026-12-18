@@ -86,7 +86,7 @@ test("smoke gate: a page script that breaks out of the vm can't write, read outs
     throw new Error(r.join(","));
   </script></body></html>`;
   await fs.writeFile(path.join(ws, "projects", "p", "index.html"), page);
-  const [res] = smokeProjectIsolated(ws);
+  const [res] = await smokeProjectIsolated(ws);
   assert.equal(existsSync(target), false, "no file written outside");
   assert.equal(res.ok, false);
   assert.match(res.errors.join(" "), /ERR_ACCESS_DENIED,ERR_ACCESS_DENIED,ERR_ACCESS_DENIED,env=0/);
@@ -101,7 +101,7 @@ test("smoke gate still passes a clean page in isolation", async () => {
       addEventListener("keydown", () => {});
     </script></body></html>`,
   );
-  const [res] = smokeProjectIsolated(ws, 0, { canvas: true });
+  const [res] = await smokeProjectIsolated(ws, 0, { canvas: true });
   assert.equal(res.ok, true, res.errors.join("; "));
 });
 
