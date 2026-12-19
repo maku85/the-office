@@ -10,7 +10,7 @@ import type { AgentLike } from "../src/agents/agent.ts";
 import type { GoalUpdateEvent, TaskUpdateEvent, ThermalState } from "../src/shared/events.ts";
 import type { Bus } from "../src/orchestrator/bus.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir, until } from "./helpers.ts";
+import { pastClockTick, recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 interface PlanItem {
   to: string;
@@ -381,6 +381,7 @@ test("the smoke gate sends a broken page back, then fails the task past maxRevis
     describe: () => "bob (worker)",
     async runTask() {
       attempts++;
+      await pastClockTick();
       fs.writeFileSync(
         file,
         `<!doctype html><body><script>window.onload=()=>missingVar.doThing();</script></body>`,
@@ -431,6 +432,7 @@ test("the lint gate sends unparseable JS back, then fails the task past maxRevis
     describe: () => "bob (worker)",
     async runTask() {
       attempts++;
+      await pastClockTick();
       fs.writeFileSync(file, "function loop( {\n  requestAnimationFrame(loop)\n}\nloop()\n");
       return "wrote the script";
     },

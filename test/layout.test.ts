@@ -12,7 +12,7 @@ import {
 import { Office } from "../src/orchestrator/office.ts";
 import type { AgentLike } from "../src/agents/agent.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir, until } from "./helpers.ts";
+import { pastClockTick, recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 test("changedPages: only HTML touched since the cutoff, skipping .git / node_modules", async () => {
   const dir = await tmpDir("layout");
@@ -55,6 +55,7 @@ async function officeWith(checker: LayoutChecker) {
     describe: () => "bob (developer)",
     async runTask(p) {
       prompts.push(p);
+      await pastClockTick();
       await fs.mkdir(path.join(dir, "projects", "p"), { recursive: true });
       await fs.writeFile(path.join(dir, "projects", "p", "index.html"), "<!doctype html><p>hi");
       return "built";
