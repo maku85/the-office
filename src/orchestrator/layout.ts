@@ -174,7 +174,12 @@ function launch(chrome: string, profile: string): Promise<{ proc: ChildProcess; 
       },
     );
     let err = "";
-    const timer = setTimeout(() => reject(new Error("Chrome did not start in 15s")), 15_000);
+    // a cold start on a CI runner already takes ~10 s; on timeout kill it, or the orphan keeps
+    // this process alive (the caller never got `proc` to clean up)
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      reject(new Error("Chrome did not start in 30s"));
+    }, 30_000);
     proc.stderr!.setEncoding("utf8");
     proc.stderr!.on("data", (chunk: string) => {
       err += chunk;
