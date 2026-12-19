@@ -15,7 +15,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import vm from "node:vm";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export interface SmokeResult {
@@ -368,13 +368,9 @@ export function smokeHtml(absPath: string, expect: { canvas?: boolean } = {}): S
   };
 }
 
-/** Smoke every `*.html` under `root` touched at or after `sinceMs`. */
-export function smokeProject(
-  root: string,
-  sinceMs = 0,
-  expect: { canvas?: boolean } = {},
-): SmokeResult[] {
-  const out: SmokeResult[] = [];
+/** Every `*.html` under `root` touched at or after `sinceMs` (no .git / node_modules / .office). */
+export function changedPages(root: string, sinceMs = 0): string[] {
+  const out: string[] = [];
   const walk = (d: string) => {
     let entries: fs.Dirent[];
     try {
@@ -389,7 +385,7 @@ export function smokeProject(
         walk(p);
       } else if (/\.html?$/i.test(e.name)) {
         try {
-          if (fs.statSync(p).mtimeMs >= sinceMs) out.push(smokeHtml(p, expect));
+          if (fs.statSync(p).mtimeMs >= sinceMs) out.push(p);
         } catch {
           /* ignore */
         }
@@ -398,6 +394,15 @@ export function smokeProject(
   };
   walk(root);
   return out;
+}
+
+/** Smoke every `*.html` under `root` touched at or after `sinceMs`. */
+export function smokeProject(
+  root: string,
+  sinceMs = 0,
+  expect: { canvas?: boolean } = {},
+): SmokeResult[] {
+  return changedPages(root, sinceMs).map((p) => smokeHtml(p, expect));
 }
 
 /** A short, reviewer-readable report of the failures (and warnings). */
@@ -429,31 +434,53 @@ function permissionFlag(): string {
  * reach the host's `process` through any object handed to the shim. Here the
  * child may only read the office's own source and the project being checked;
  * it cannot write files, spawn processes or load addons, and gets an empty
- * environment (no API keys). Throws if the child itself fails.
+ * environment (no API keys). Rejects if the child itself fails. Async: a sync
+ * spawn froze the whole office (server, UI, other agents) for the child's run.
  */
 export function smokeProjectIsolated(
   root: string,
   sinceMs = 0,
   expect: { canvas?: boolean } = {},
-): SmokeResult[] {
+): Promise<SmokeResult[]> {
   const rootReal = fs.realpathSync(root);
-  const out = execFileSync(
-    process.execPath,
-    [
-      permissionFlag(),
-      `--allow-fs-read=${SRC_DIR}`,
-      `--allow-fs-read=${rootReal}`,
-      "--experimental-strip-types",
-      "--no-warnings",
-      RUNNER,
-    ],
-    {
-      input: JSON.stringify({ root: rootReal, since: sinceMs, expect }),
-      env: {},
-      timeout: 60_000,
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ["pipe", "pipe", "pipe"],
-    },
-  );
-  return JSON.parse(out.toString("utf8")) as SmokeResult[];
+  // most tasks write no page: don't start a Node process to find that out
+  if (!changedPages(rootReal, sinceMs).length) return Promise.resolve([]);
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        permissionFlag(),
+        `--allow-fs-read=${SRC_DIR}`,
+        `--allow-fs-read=${rootReal}`,
+        "--experimental-strip-types",
+        "--no-warnings",
+        RUNNER,
+      ],
+      { env: {}, timeout: 60_000, stdio: ["pipe", "pipe", "pipe"] },
+    );
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let size = 0;
+    child.stdout.on("data", (d: Buffer) => {
+      size += d.length;
+      if (size > 16 * 1024 * 1024) child.kill("SIGKILL");
+      else out.push(d);
+    });
+    child.stderr.on("data", (d: Buffer) => err.push(d));
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      if (code !== 0)
+        return reject(
+          new Error(
+            `smoke runner exited ${signal ?? code}: ${Buffer.concat(err).toString("utf8").slice(0, 400)}`,
+          ),
+        );
+      try {
+        resolve(JSON.parse(Buffer.concat(out).toString("utf8")) as SmokeResult[]);
+      } catch (e) {
+        reject(e);
+      }
+    });
+    child.stdin.end(JSON.stringify({ root: rootReal, since: sinceMs, expect }));
+  });
 }

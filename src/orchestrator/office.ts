@@ -881,7 +881,7 @@ export class Office {
   private async runGates(task: Task, tree: string, since: number): Promise<string | null> {
     const reports: string[] = [];
     if (config.smoke) {
-      const r = this.runSmoke(task, tree, since);
+      const r = await this.runSmoke(task, tree, since);
       if (r) reports.push(r);
     }
     if (config.lint) {
@@ -1028,11 +1028,13 @@ export class Office {
   /** Load every HTML the task just wrote in a headless shim. Returns a rework
    *  report if any page throws on load, or null if they all run (or there are
    *  none). Never throws — a broken checker must not block the office. */
-  private runSmoke(task: Task, tree: string, since: number): string | null {
-    let failed: ReturnType<typeof smokeProjectIsolated>;
+  private async runSmoke(task: Task, tree: string, since: number): Promise<string | null> {
+    let failed: Awaited<ReturnType<typeof smokeProjectIsolated>>;
     try {
       const wantsCanvas = /\bcanvas\b/i.test(`${task.title} ${task.details}`);
-      failed = smokeProjectIsolated(tree, since, { canvas: wantsCanvas }).filter((r) => !r.ok);
+      failed = (await smokeProjectIsolated(tree, since, { canvas: wantsCanvas })).filter(
+        (r) => !r.ok,
+      );
     } catch (err) {
       this.bus.emit({
         type: "log",

@@ -10,7 +10,7 @@ import type { AgentLike } from "../src/agents/agent.ts";
 import type { GoalUpdateEvent, TaskUpdateEvent, ThermalState } from "../src/shared/events.ts";
 import type { Bus } from "../src/orchestrator/bus.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir } from "./helpers.ts";
+import { pastClockTick, recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 interface PlanItem {
   to: string;
@@ -381,6 +381,7 @@ test("the smoke gate sends a broken page back, then fails the task past maxRevis
     describe: () => "bob (worker)",
     async runTask() {
       attempts++;
+      await pastClockTick();
       fs.writeFileSync(
         file,
         `<!doctype html><body><script>window.onload=()=>missingVar.doThing();</script></body>`,
@@ -395,7 +396,15 @@ test("the smoke gate sends a broken page back, then fails the task past maxRevis
 
   try {
     office.submitGoal("smoke goal");
-    await tick(150);
+    // each attempt runs the smoke child and, where Chrome exists, the layout gate:
+    // seconds per attempt on a CI runner
+    await until(
+      () =>
+        (events as TaskUpdateEvent[]).some(
+          (e) => e.type === "task_update" && e.title === "build the page" && e.status === "failed",
+        ),
+      30_000,
+    );
 
     assert.equal(attempts, config.maxRevisions + 1, "one initial run + maxRevisions reworks");
     const statuses = (events as TaskUpdateEvent[])
@@ -423,6 +432,7 @@ test("the lint gate sends unparseable JS back, then fails the task past maxRevis
     describe: () => "bob (worker)",
     async runTask() {
       attempts++;
+      await pastClockTick();
       fs.writeFileSync(file, "function loop( {\n  requestAnimationFrame(loop)\n}\nloop()\n");
       return "wrote the script";
     },
@@ -434,7 +444,13 @@ test("the lint gate sends unparseable JS back, then fails the task past maxRevis
 
   try {
     office.submitGoal("lint goal");
-    await tick(150);
+    await until(
+      () =>
+        (events as TaskUpdateEvent[]).some(
+          (e) => e.type === "task_update" && e.status === "failed",
+        ),
+      30_000,
+    );
 
     assert.equal(attempts, config.maxRevisions + 1, "one initial run + maxRevisions reworks");
     assert.ok(

@@ -12,7 +12,7 @@ import {
 import { Office } from "../src/orchestrator/office.ts";
 import type { AgentLike } from "../src/agents/agent.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick, tmpDir } from "./helpers.ts";
+import { pastClockTick, recordingBus, tick, tmpDir, until } from "./helpers.ts";
 
 test("changedPages: only HTML touched since the cutoff, skipping .git / node_modules", async () => {
   const dir = await tmpDir("layout");
@@ -44,7 +44,10 @@ async function officeWith(checker: LayoutChecker) {
   const office = new Office(bus, null, null);
   const dir = await tmpDir("layout-office");
   const prevWs = config.workspace;
+  const prevSmoke = config.smoke;
   config.workspace = dir;
+  // these test the layout gate: the real smoke child would only add seconds on a CI runner
+  config.smoke = false;
   office.enableLayoutCheck(checker);
   const prompts: string[] = [];
   const bob: AgentLike = {
@@ -52,6 +55,7 @@ async function officeWith(checker: LayoutChecker) {
     describe: () => "bob (developer)",
     async runTask(p) {
       prompts.push(p);
+      await pastClockTick();
       await fs.mkdir(path.join(dir, "projects", "p"), { recursive: true });
       await fs.writeFile(path.join(dir, "projects", "p", "index.html"), "<!doctype html><p>hi");
       return "built";
@@ -68,7 +72,11 @@ async function officeWith(checker: LayoutChecker) {
     },
   };
   office.setTeam({ manager, workers: [bob] });
-  return { office, events, prompts, restore: () => (config.workspace = prevWs) };
+  const restore = () => {
+    config.workspace = prevWs;
+    config.smoke = prevSmoke;
+  };
+  return { office, events, prompts, restore };
 }
 
 test("layout gate: a broken layout goes back for rework with the report, then passes", async () => {
@@ -99,9 +107,13 @@ test("layout gate: a checker that crashes only warns — it never blocks the tas
   const { office, events, prompts, restore } = await officeWith(async () => {
     throw new Error("Chrome did not start");
   });
+  const skipped = () =>
+    events.some(
+      (e) => e.type === "log" && /layout check skipped: Chrome did not start/.test(e.text),
+    );
   try {
     office.submitGoal("g");
-    await tick(200);
+    await until(skipped);
   } finally {
     restore();
   }

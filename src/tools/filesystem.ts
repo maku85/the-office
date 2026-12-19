@@ -271,7 +271,7 @@ export const runShell: Tool = {
     const cmd = String(args.cmd ?? "").trim();
     if (!cmd) return "no command given";
     try {
-      const { stdout, stderr } = await pexec("/bin/zsh", ["-lc", cmd], {
+      const { stdout, stderr } = await pexec(config.shell, ["-lc", cmd], {
         cwd: ctx.workspace,
         timeout: 60_000,
         maxBuffer: 1_000_000,

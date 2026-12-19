@@ -208,6 +208,9 @@ export const config = {
    *  developer / QA / devops, and only when `OFFICE_ALLOW_SHELL=1` — it runs the
    *  project's own test code. */
   testCmd: process.env.OFFICE_TEST_CMD ?? "npm test",
+  /** Shell for run_shell / run_tests / the test gate, run as a login shell (-lc) so
+   *  it gets the user's PATH (node, pnpm). /bin/zsh only exists on macOS. */
+  shell: process.env.SHELL || "/bin/sh",
   /** Hard timeout for one `run_tests` invocation (ms). */
   testTimeoutMs: Math.max(1000, Number(process.env.OFFICE_TEST_TIMEOUT_MS ?? 120_000)),
   /** After a task, auto-run `testCmd` in any project it produced that has a real
