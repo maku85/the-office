@@ -20,6 +20,11 @@
  *           (inbox = the requests tray agents walk to with a request_feature;
  *           face: snack "east" turns its front to +x, break = where people look)
  *           (shelf = library bookshelf; the reading spot is the tile to its left)
+ *   image? on any object but a desk: a picture drawn instead of its built-in drawing
+ *           (packsmith's scripts/sprite.mjs: centred on the footprint, its bottom edge on the
+ *           footprint's front corner, 128 px across a tile). Not on wall decor or a rug. A
+ *           sofa's image names its seats: sofa.png → sofa-left.png, sofa-mid.png, sofa-right.png.
+ *           The picture is fixed: render it turned to match face (--turn 1 for "east").
  *   prop  { sprite, col, row, w?, h?, solid? }   free decoration:
  *           sprite = a prop the renderer draws (fridge / counter / beanbag / sofa /
  *           cabinet / cactus / large_plant / bin / coffee / island (w×h kitchen island) /
@@ -28,7 +33,7 @@
  *           clock / small_painting / small_painting_2 on the north wall, or at col 0 on the west wall, h rows tall) or an image
  *           path. solid blocks pathfinding.
  *           face: "east" turns fridge / counter / coffee to front +x (default south).
- *   table { rect:[c0,r0,c1,r1] }   meeting table, inclusive bounds
+ *   table { rect:[c0,r0,c1,r1], image? }   meeting table, inclusive bounds (its image: 2×1 only)
  *   board { panel:[startCol,cols], cells:[[col,row],…] }
  *           panel = where the kanban board is drawn on the wall;
  *           cells = tiles a worker stands on to post / take a card
@@ -65,37 +70,128 @@ window.OFFICE_LAYOUT = {
     { type: "desk", col: 3, row: 4, id: "hire_4", face: "up", seat: [3, 5] },
     { type: "desk", col: 5, row: 4, id: "hire_5", face: "up", seat: [5, 5] },
     { type: "desk", col: 7, row: 4, id: "hire_6", face: "up", seat: [7, 5] },
-    { type: "plant", col: 1, row: 1 },
-    { type: "plant", col: 18, row: 1 },
-    { type: "plant", col: 18, row: 11 },
-    { type: "water", col: 10, row: 11 },
-    { type: "snack", col: 1, row: 10, face: "east" },
+    { type: "plant", col: 1, row: 1, image: "assets/packsmith/plant.png" },
+    { type: "plant", col: 18, row: 1, image: "assets/packsmith/plant.png" },
+    { type: "plant", col: 18, row: 11, image: "assets/packsmith/plant.png" },
+    { type: "water", col: 10, row: 11, image: "assets/packsmith/water.png" },
+    { type: "snack", col: 1, row: 10, image: "assets/packsmith/snack.png", face: "east" },
     { type: "break", col: 3, row: 8, face: "down" },
     { type: "break", col: 4, row: 8, face: "down" },
     { type: "break", col: 3, row: 10, face: "up" },
     { type: "break", col: 5, row: 9, face: "left" },
-    { type: "shelf", col: 1, row: 5 },
-    { type: "shelf", col: 1, row: 6 },
-    { type: "shelf", col: 1, row: 7 },
-    { type: "table", rect: [9, 6, 10, 6] },
+    { type: "shelf", col: 1, row: 5, image: "assets/packsmith/shelf.png" },
+    { type: "shelf", col: 1, row: 6, image: "assets/packsmith/shelf-2.png" },
+    { type: "shelf", col: 1, row: 7, image: "assets/packsmith/shelf-3.png" },
+    { type: "table", rect: [9, 6, 10, 6], image: "assets/packsmith/meeting-table.png" },
     { type: "door", col: 9, row: 12 },
-    { type: "inbox", col: 7, row: 11 },
-    { type: "prop", col: 1, row: 11, sprite: "fridge", solid: true, face: "east" },
-    { type: "prop", col: 1, row: 8, sprite: "counter", solid: true, face: "east" },
-    { type: "prop", col: 3, row: 9, sprite: "island", w: 2, solid: true },
+    { type: "inbox", col: 7, row: 11, image: "assets/packsmith/inbox.png" },
+    {
+      type: "prop",
+      col: 1,
+      row: 11,
+      sprite: "fridge",
+      solid: true,
+      image: "assets/packsmith/fridge.png",
+      face: "east",
+    },
+    {
+      type: "prop",
+      col: 1,
+      row: 8,
+      sprite: "counter",
+      solid: true,
+      image: "assets/packsmith/counter.png",
+      face: "east",
+    },
+    {
+      type: "prop",
+      col: 3,
+      row: 9,
+      sprite: "island",
+      w: 2,
+      solid: true,
+      image: "assets/packsmith/island.png",
+    },
     { type: "prop", col: 14, row: 9, sprite: "rug", w: 3, h: 3 },
-    { type: "prop", col: 14, row: 9, sprite: "sofa", w: 3, solid: true },
-    { type: "prop", col: 15, row: 10, sprite: "coffee_table", solid: true },
-    { type: "prop", col: 17, row: 9, sprite: "floor_lamp", solid: true },
-    { type: "prop", col: 11, row: 11, sprite: "coat_rack", solid: true },
-    { type: "prop", col: 10, row: 1, sprite: "printer", solid: true },
-    { type: "prop", col: 0, row: 3, sprite: "small_painting_2", h: 2 },
+    {
+      type: "prop",
+      col: 14,
+      row: 9,
+      sprite: "sofa",
+      w: 3,
+      solid: true,
+      image: "assets/packsmith/sofa.png",
+    },
+    {
+      type: "prop",
+      col: 15,
+      row: 10,
+      sprite: "coffee_table",
+      solid: true,
+      image: "assets/packsmith/coffee-table.png",
+    },
+    {
+      type: "prop",
+      col: 17,
+      row: 9,
+      sprite: "floor_lamp",
+      solid: true,
+      image: "assets/packsmith/floor-lamp.png",
+    },
+    {
+      type: "prop",
+      col: 11,
+      row: 11,
+      sprite: "coat_rack",
+      solid: true,
+      image: "assets/packsmith/coat-rack.png",
+    },
+    {
+      type: "prop",
+      col: 10,
+      row: 1,
+      sprite: "printer",
+      solid: true,
+      image: "assets/packsmith/printer.png",
+    },
+    { type: "prop", col: 18, row: 0, sprite: "small_painting_2", h: 2 },
     { type: "prop", col: 9, row: 0, sprite: "small_painting", h: 2 },
     { type: "prop", col: 11, row: 0, sprite: "clock", h: 2 },
-    { type: "prop", col: 8, row: 1, sprite: "cactus", solid: true },
-    { type: "prop", col: 14, row: 4, sprite: "large_plant", w: 2, h: 3, solid: true },
-    { type: "prop", col: 2, row: 11, sprite: "bin", solid: true },
-    { type: "prop", col: 1, row: 9, sprite: "coffee", solid: true, face: "east" },
+    {
+      type: "prop",
+      col: 8,
+      row: 1,
+      sprite: "cactus",
+      solid: true,
+      image: "assets/packsmith/cactus.png",
+    },
+    {
+      type: "prop",
+      col: 14,
+      row: 4,
+      sprite: "large_plant",
+      w: 2,
+      h: 3,
+      solid: true,
+      image: "assets/packsmith/planter.png",
+    },
+    {
+      type: "prop",
+      col: 2,
+      row: 11,
+      sprite: "bin",
+      solid: true,
+      image: "assets/packsmith/bin.png",
+    },
+    {
+      type: "prop",
+      col: 1,
+      row: 9,
+      sprite: "coffee",
+      solid: true,
+      image: "assets/packsmith/coffee.png",
+      face: "east",
+    },
     {
       type: "board",
       panel: [12, 6],
@@ -106,6 +202,13 @@ window.OFFICE_LAYOUT = {
         [16, 1],
       ],
     },
+    { type: "prop", col: 17, row: 1, sprite: "assets/packsmith/plant.png", solid: true },
+    { type: "prop", col: 11, row: 3, sprite: "assets/packsmith/desk.png", w: 2, solid: true },
+    { type: "prop", col: 18, row: 3, sprite: "assets/packsmith/server-rack.png", solid: true },
+    { type: "prop", col: 1, row: 4, sprite: "assets/packsmith/lockers.png", solid: true },
+    { type: "prop", col: 7, row: 7, sprite: "assets/packsmith/whiteboard.png", solid: true },
+    { type: "prop", col: 8, row: 11, sprite: "assets/packsmith/umbrella-stand.png", solid: true },
+    { type: "prop", col: 3, row: 11, sprite: "assets/packsmith/recycling.png", solid: true },
   ],
 
   zones: [

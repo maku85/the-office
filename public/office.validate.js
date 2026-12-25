@@ -98,6 +98,8 @@
       ) {
         out.push(`${label} sits on a wall tile at (${o.col},${o.row})`);
       }
+      if (o.image !== undefined && !/\.(png|webp|gif|jpe?g)$/i.test(o.image))
+        out.push(`${label} at (${o.col},${o.row}) has an image that is not a picture file`);
       if (o.type === "prop") {
         if (!o.sprite) out.push(`prop at (${o.col},${o.row}) has no sprite`);
         const w = o.w || 1,

@@ -26,23 +26,38 @@
     // desk ids are a contract with the engine (agent_registered.desk)
     DESKS[d.id] = { deskC: d.col, deskR: d.row, seatC: d.seat[0], seatR: d.seat[1], face: d.face };
   }
-  const PLANTS = _pick("plant").map((p) => ({ c: p.col, r: p.row }));
-  const WATER = ((w) => ({ c: w.col, r: w.row }))(_one("water", { col: 0, row: 0 }));
-  const SNACK = ((s) => ({ c: s.col, r: s.row, face: s.face }))(_one("snack", { col: 0, row: 0 }));
+  // image (on any object but a desk): a picture drawn instead of the built-in drawing
+  const PLANTS = _pick("plant").map((p) => ({ c: p.col, r: p.row, image: p.image || "" }));
+  const WATER = ((w) => ({ c: w.col, r: w.row, image: w.image || "" }))(
+    _one("water", { col: 0, row: 0 }),
+  );
+  const SNACK = ((s) => ({ c: s.col, r: s.row, face: s.face, image: s.image || "" }))(
+    _one("snack", { col: 0, row: 0 }),
+  );
   // standing spots; `face` = which way people look while there (default down)
   const BREAK_TILES = _pick("break").map((b) => ({ c: b.col, r: b.row, face: b.face }));
   // the requests tray: where an agent drops a note for the human (request_feature)
-  const INBOX = ((i) => (i ? { c: i.col, r: i.row } : null))(_one("inbox", null));
+  const INBOX = ((i) => (i ? { c: i.col, r: i.row, image: i.image || "" } : null))(
+    _one("inbox", null),
+  );
   // library: bookshelves against a wall, the reading spot one tile to their left
-  const LIBRARY_SHELVES = _pick("shelf").map((s) => ({ c: s.col, r: s.row }));
+  const LIBRARY_SHELVES = _pick("shelf").map((s) => ({
+    c: s.col,
+    r: s.row,
+    image: s.image || "",
+  }));
   // the reading spot is the tile in front of a shelf — towards the middle of the room
   const LIBRARY_TILES = LIBRARY_SHELVES.map((s) => {
     const west = s.c < COLS / 2;
     return { c: s.c + (west ? 1 : -1), r: s.r, face: west ? "left" : "right" };
   });
-  const TABLE = ((t) => ({ c0: t[0], r0: t[1], c1: t[2], r1: t[3] }))(
-    _one("table", { rect: [0, 0, 0, 0] }).rect,
-  );
+  const TABLE = ((t) => ({
+    c0: t.rect[0],
+    r0: t.rect[1],
+    c1: t.rect[2],
+    r1: t.rect[3],
+    image: t.image || "",
+  }))(_one("table", { rect: [0, 0, 0, 0] }));
   const DOOR = ((d) => ({ c: d.col, r: d.row }))(_one("door", { col: 0, row: 0 }));
 
   // kanban board on the north wall: `panel` is where it's drawn, `cells` where
@@ -61,9 +76,20 @@
     w: p.w || 1,
     h: p.h || 1,
     sprite: p.sprite || "",
+    image: p.image || "",
     solid: !!p.solid,
     face: p.face, // "east" turns a drawn prop to face +x (default: south)
   }));
+  // a sofa's image names its seats, drawn one by one: sofa.png → sofa-left/-mid/-right.png
+  const seatImage = (p, i) =>
+    p.image.replace(/(\.\w+)$/, `-${i === 0 ? "left" : i === p.w - 1 ? "right" : "mid"}$1`);
+  /** every picture file an object is drawn from */
+  const imageFiles = (p) =>
+    !p.image
+      ? []
+      : p.sprite === "sofa"
+        ? [...new Set(Array.from({ length: p.w }, (_, i) => seatImage(p, i)))]
+        : [p.image];
   // the lounge: every tile of a sofa is a seat, looking out of its front (down)
   const LOUNGE_TILES = PROPS.filter((p) => p.sprite === "sofa").flatMap((p) =>
     Array.from({ length: p.w }, (_, i) => ({ c: p.c + i, r: p.r, face: "down" })),
@@ -222,6 +248,8 @@
     PROP_IMG,
     ZONES,
     isImgPath,
+    seatImage,
+    imageFiles,
     solidAt,
     walkable,
     bfs,

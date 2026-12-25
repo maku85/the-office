@@ -88,15 +88,19 @@
   /** Load every prop that points at an image file (atlas-key props need nothing). */
   function loadPropImages(PROPS, PROP_IMG, isImgPath, wake) {
     // load any prop that points at an image file (atlas-key props need nothing)
-    for (const p of PROPS) {
-      if (!isImgPath(p.sprite) || PROP_IMG[p.sprite]) continue;
+    // a sprite that is a path, or an image drawn instead of a built-in drawing
+    const srcs = new Set(
+      PROPS.flatMap((p) => [p.sprite, ...ns.world.imageFiles(p)]).filter((s) => isImgPath(s)),
+    );
+    for (const src of srcs) {
+      if (PROP_IMG[src]) continue;
       const im = new Image();
       im.onload = () => {
-        PROP_IMG[p.sprite] = im;
+        PROP_IMG[src] = im;
         wake();
       };
-      im.onerror = () => console.warn(`[office.layout] prop image failed to load: ${p.sprite}`);
-      im.src = p.sprite[0] === "/" ? p.sprite : "/" + p.sprite;
+      im.onerror = () => console.warn(`[office.layout] prop image failed to load: ${src}`);
+      im.src = src[0] === "/" ? src : "/" + src;
     }
   }
 

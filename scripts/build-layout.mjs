@@ -95,6 +95,7 @@ function init() {
         y: r0 * TS,
         width: (c1 - c0 + 1) * TS,
         height: (r1 - r0 + 1) * TS,
+        ...(o.image ? { properties: propArr({ image: o.image }) } : {}),
       });
     } else if (o.type === "board") {
       objects.push({
@@ -129,6 +130,7 @@ function init() {
         if (o.h > 1) extra.h = o.h;
         if (o.solid) extra.solid = true;
       }
+      if (o.image && o.type !== "desk") extra = { ...extra, image: o.image };
       if (extra && Object.keys(extra).length) obj.properties = propArr(extra);
       objects.push(obj);
     }
@@ -269,7 +271,11 @@ function build() {
     const p = props(o);
     if (type === "table") {
       const [c0, r0, c1, r1] = rectCells(o);
-      objects.push({ type: "table", rect: [c0, r0, c1, r1] });
+      objects.push({
+        type: "table",
+        rect: [c0, r0, c1, r1],
+        ...(p.image ? { image: p.image } : {}),
+      });
     } else if (type === "board") {
       const c0 = Math.round(o.x / TS);
       const c1 = Math.round((o.x + o.width) / TS) - 1;
@@ -303,6 +309,7 @@ function build() {
           if (p.h > 1) entry.h = p.h;
           if (p.solid) entry.solid = true;
         }
+        if (p.image) entry.image = p.image;
         if (p.face) entry.face = p.face;
       }
       objects.push(entry);
@@ -341,6 +348,11 @@ const HEADER = `/*
  *           (inbox = the requests tray agents walk to with a request_feature;
  *           face: snack "east" turns its front to +x, break = where people look)
  *           (shelf = library bookshelf; the reading spot is the tile to its left)
+ *   image? on any object but a desk: a picture drawn instead of its built-in drawing
+ *           (packsmith's scripts/sprite.mjs: centred on the footprint, its bottom edge on the
+ *           footprint's front corner, 128 px across a tile). Not on wall decor or a rug. A
+ *           sofa's image names its seats: sofa.png → sofa-left.png, sofa-mid.png, sofa-right.png.
+ *           The picture is fixed: render it turned to match face (--turn 1 for "east").
  *   prop  { sprite, col, row, w?, h?, solid? }   free decoration:
  *           sprite = a prop the renderer draws (fridge / counter / beanbag / sofa /
  *           cabinet / cactus / large_plant / bin / coffee / island (w×h kitchen island) /
@@ -349,7 +361,7 @@ const HEADER = `/*
  *           clock / small_painting / small_painting_2 on the north wall, or at col 0 on the west wall, h rows tall) or an image
  *           path. solid blocks pathfinding.
  *           face: "east" turns fridge / counter / coffee to front +x (default south).
- *   table { rect:[c0,r0,c1,r1] }   meeting table, inclusive bounds
+ *   table { rect:[c0,r0,c1,r1], image? }   meeting table, inclusive bounds (its image: 2×1 only)
  *   board { panel:[startCol,cols], cells:[[col,row],…] }
  *           panel = where the kanban board is drawn on the wall;
  *           cells = tiles a worker stands on to post / take a card

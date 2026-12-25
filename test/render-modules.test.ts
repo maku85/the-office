@@ -503,6 +503,42 @@ test("iso: nearer boxes sort after farther ones", () => {
   assert.ok(iso.depthKey(5, 5, 6, 6) > iso.depthKey(3, 2, 4, 3));
 });
 
+test("world: objects drawn from an image point at a file that exists; shelves still get a reading spot", () => {
+  const drawn = [
+    ...world.PROPS,
+    ...world.PLANTS,
+    ...world.LIBRARY_SHELVES,
+    world.WATER,
+    world.SNACK,
+    world.TABLE,
+    world.INBOX,
+  ].filter((o: any) => o.image);
+  assert.ok(drawn.length >= 20, "the packsmith pictures are wired in");
+  for (const o of drawn)
+    for (const file of world.imageFiles(o)) {
+      assert.ok(world.isImgPath(file), `${file} is a picture`);
+      assert.ok(fs.existsSync(path.join(ROOT, "public", file)), `${file} is in public/`);
+    }
+  for (const s of world.LIBRARY_SHELVES)
+    assert.ok(world.LIBRARY_TILES.some((t: any) => t.r === s.r && Math.abs(t.c - s.c) === 1));
+});
+
+test("world: a sofa's image names one picture per seat", () => {
+  const sofa = { sprite: "sofa", w: 3, image: "a/sofa.png" };
+  assert.deepEqual(world.imageFiles(sofa), [
+    "a/sofa-left.png",
+    "a/sofa-mid.png",
+    "a/sofa-right.png",
+  ]);
+  assert.deepEqual(world.imageFiles({ sprite: "bin", w: 1, image: "a/bin.png" }), ["a/bin.png"]);
+  assert.deepEqual(world.imageFiles({ sprite: "bin", w: 1, image: "" }), []);
+});
+
+test("iso: the chair and desk pictures are in public/", () => {
+  for (const file of [...Object.values(iso.CHAIR_IMG), ...Object.values(iso.DESK_IMG)] as string[])
+    assert.ok(fs.existsSync(path.join(ROOT, "public", file)), `${file} is in public/`);
+});
+
 test("iso: prop sprites are recognised by file stem", () => {
   assert.equal(iso.propName("/assets/pixel-agents/furniture/SOFA_SIDE.png"), "sofa_side");
   assert.equal(iso.propName("plant"), "");

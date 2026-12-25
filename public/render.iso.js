@@ -21,6 +21,22 @@
   const TW = 64; // diamond width of one tile, in world units
   const TH = 32; // and its height (2:1)
   const WALL_H = 56; // back walls
+  // the chairs come with desks and the meeting table, not from the layout: their pictures
+  // (packsmith's chair-*) are fixed here, and a missing one falls back to the drawing
+  const CHAIR_IMG = {
+    seat: "assets/packsmith/chair-seat.png",
+    back: "assets/packsmith/chair-back.png", // the sitter faces down, the back behind them
+    backUp: "assets/packsmith/chair-back-up.png", // the sitter faces up, the back toward us
+  };
+  // the working desks likewise (packsmith's workdesk*, nook-*), for desks facing up: what
+  // changes (the screen, the lamps' light) is still drawn on top
+  const DESK_IMG = {
+    open: "assets/packsmith/workdesk.png",
+    lamp: "assets/packsmith/workdesk-lamp.png", // every other free-standing desk has a lamp
+    nook: "assets/packsmith/workdesk-nook.png",
+    nookBack: "assets/packsmith/nook-back.png",
+    nookFront: "assets/packsmith/nook-front.png",
+  };
   const OX = (ROWS * TW) / 2;
   const OY = WALL_H + 4;
   const WORLD_W = (COLS + ROWS) * (TW / 2);
@@ -98,6 +114,8 @@
     unproject,
     depthKey,
     propName,
+    CHAIR_IMG,
+    DESK_IMG,
   };
 
   /* ---------- palette ---------- */
@@ -125,13 +143,14 @@
   const BOARD_Z = 14; // the kanban board hangs on the north wall: bottom edge …
   const BOARD_TOP = 44; // … and top edge
   const SS = 2; // sprite scale: 1 art pixel = 2 world units
+  const IMG_PX = 0.5; // image props: 128 px across a tile's diamond (TW = 64 world units)
 
   /* ---------- renderer ---------- */
 
   function OfficeIsoRenderer(canvas, onWake, onSelect, onBoard) {
     const { DESKS, PLANTS, WATER, SNACK, BREAK_TILES, LIBRARY_SHELVES, TABLE, DOOR, BOARD } = world;
     const { INBOX } = world;
-    const { PROPS, PROP_IMG, ZONES, isImgPath, grid } = world;
+    const { PROPS, PROP_IMG, ZONES, isImgPath, seatImage, grid } = world;
     const wake = typeof onWake === "function" ? onWake : () => {};
     let k = 1;
     canvas.width = WORLD_W;
@@ -158,7 +177,21 @@
       wake();
     }
 
-    sprites.loadPropImages(PROPS, PROP_IMG, isImgPath, wake);
+    sprites.loadPropImages(
+      [
+        ...PROPS,
+        ...LIBRARY_SHELVES,
+        ...PLANTS,
+        WATER,
+        SNACK,
+        TABLE,
+        ...(INBOX ? [INBOX] : []),
+        ...[...Object.values(CHAIR_IMG), ...Object.values(DESK_IMG)].map((image) => ({ image })),
+      ],
+      PROP_IMG,
+      isImgPath,
+      wake,
+    );
 
     /* ---------- camera + clicks ---------- */
 
@@ -481,6 +514,8 @@
     function drawChairSeat(d) {
       const c = d.seatC;
       const r = d.seatR;
+      const img = PROP_IMG[CHAIR_IMG.seat];
+      if (img) return drawImageProp({ c, r, w: 1, h: 1 }, img);
       box(c + 0.46, r + 0.46, c + 0.54, r + 0.54, 0, 7, "#2a2d36", null); // stem
       for (const [dx, dy] of [
         [0.26, 0.5],
@@ -498,6 +533,8 @@
       const c = d.seatC;
       const r = d.seatR;
       const up = d.face === "up";
+      const img = PROP_IMG[up ? CHAIR_IMG.backUp : CHAIR_IMG.back];
+      if (img) return drawImageProp({ c, r, w: 1, h: 1 }, img);
       const y0 = up ? r + 0.74 : r + 0.18;
       box(c + 0.18, y0, c + 0.82, y0 + 0.08, 13, 32, GREEN);
       yface(y0 + 0.08, c + 0.26, c + 0.74, 25, 30, shade(GREEN, 22)); // headrest highlight
@@ -548,6 +585,17 @@
       const y0 = r + 0.06;
       const y1 = r + 0.94;
       const zt = 22; // the top surface
+      const lamp = idx % 2 === 0; // a desk lamp on every other free-standing desk
+      const pic =
+        d.face === "up" && PROP_IMG[nook ? DESK_IMG.nook : lamp ? DESK_IMG.lamp : DESK_IMG.open];
+      if (pic) {
+        // the picture spans 2 tiles for a free-standing desk, centred on its own
+        drawImageProp(nook ? { c, r, w: 1, h: 1 } : { c: c - 0.5, r, w: 2, h: 1 }, pic);
+        screenLines(r + 0.32, c + 0.24, c + 0.76, zt + 4, zt + 16, glow, now);
+        if (!nook && lamp)
+          flat(x0 + 0.08, y1 - 0.28, x0 + 0.3, y1 - 0.08, zt + 13, glow ? "#fde68a" : "#d8d2b8");
+        return;
+      }
       // legs, a drawer pedestal, then the top
       for (const [lx, ly] of [
         [x0 + 0.02, y0 + 0.02],
@@ -585,8 +633,7 @@
       flat(x1 - 0.95, y1 - 0.4, x1 - 0.75, y1 - 0.12, zt + 0.4, "#f1ede2");
       flat(x1 - 0.9, y1 - 0.36, x1 - 0.7, y1 - 0.08, zt + 1, "#e4dfd0");
       box(x0 + 0.5, y1 - 0.34, x0 + 0.72, y1 - 0.14, zt, zt + 1.6, "#3b5f8a", null); // a notebook
-      // a desk lamp on every other desk
-      if (idx % 2 === 0) {
+      if (lamp) {
         box(x0 + 0.1, y1 - 0.24, x0 + 0.22, y1 - 0.12, zt, zt + 1, "#2a2d36", null);
         box(x0 + 0.15, y1 - 0.19, x0 + 0.17, y1 - 0.17, zt + 1, zt + 13, "#2a2d36", null);
         flat(x0 + 0.08, y1 - 0.28, x0 + 0.3, y1 - 0.08, zt + 13, glow ? "#fde68a" : "#d8d2b8");
@@ -602,6 +649,8 @@
     function drawNookBack(d) {
       const c = d.deskC;
       const r = d.deskR;
+      const img = PROP_IMG[DESK_IMG.nookBack];
+      if (img) return drawImageProp({ c, r, w: 1, h: 1 }, img);
       box(c, r, c + 1, r + 0.05, 0, NOOK_H, "#e6c99a");
       for (const x of [c + 0.25, c + 0.5, c + 0.75])
         yface(r + 0.05, x, x + 0.015, 2, NOOK_H - 6, "#d2b07c"); // slats
@@ -611,6 +660,12 @@
     function drawNookFront(d, glow) {
       const c = d.deskC;
       const r = d.deskR;
+      const img = PROP_IMG[DESK_IMG.nookFront];
+      if (img) {
+        drawImageProp({ c, r, w: 1, h: 1 }, img);
+        flat(c + 0.44, r + 0.1, c + 0.56, r + 0.28, NOOK_H - 9.2, glow ? "#fde68a" : "#8a8170");
+        return;
+      }
       box(c + 0.95, r, c + 1, r + NOOK_D, 0, NOOK_H, NOOK_WOOD);
       box(c + 0.05, r + 0.05, c + 0.95, r + 0.4, NOOK_H - 4, NOOK_H, NOOK_WOOD);
       // two books and a small plant on the shelf
@@ -748,6 +803,17 @@
       F.front(0.8, 0.3, 0.7, 4, 9, "#2b2740");
     }
     const SPINES = ["#b3543f", "#4f7db3", "#5fa06a", "#b5793a", "#8a6bb3", "#c9a24a"];
+    /** an image prop (packsmith's scripts/sprite.mjs): centred on the footprint, its bottom
+     *  edge on the footprint's front corner, IMG_PX world units a pixel */
+    function drawImageProp(p, img) {
+      const w = img.width * IMG_PX;
+      const h = img.height * IMG_PX;
+      const x = P(p.c + p.w / 2, p.r + p.h / 2, 0).x - w / 2;
+      const y = P(p.c + p.w, p.r + p.h, 0).y - h;
+      g.imageSmoothingEnabled = true; // drawn finer than the world: let it shrink smoothly
+      g.drawImage(img, x, y, w, h);
+      g.imageSmoothingEnabled = false;
+    }
     function drawShelf(s) {
       const c = s.c;
       const r = s.r;
@@ -944,6 +1010,11 @@
       F.front(0.75, 0.38, 0.62, 13, 17, "#2a2d36");
       F.front(0.75, 0.64, 0.7, 15, 17, Math.floor(now / 700) % 2 ? "#f87171" : "#fbbf24");
       F.box(0.42, 0.62, 0.58, 0.72, 5, 9, "#e8e0cf", null);
+      drawSteam(p, now);
+    }
+    /** while someone is on a break the coffee machine steams */
+    function drawSteam(p, now) {
+      const F = frame(p.c, p.r, p.face);
       if (breakOn)
         for (let i = 0; i < 3; i++) {
           const t = (now / 1400 + i / 3) % 1;
@@ -961,6 +1032,14 @@
       const y0 = TABLE.r0 + 0.12;
       const x1 = TABLE.c1 + 0.92;
       const y1 = TABLE.r1 + 0.88;
+      const img = PROP_IMG[TABLE.image];
+      if (img && TABLE.c1 - TABLE.c0 === 1 && TABLE.r1 === TABLE.r0) {
+        // the picture is a 2×1 table: its laptop's screen still blinks, drawn on top
+        drawImageProp({ c: TABLE.c0, r: TABLE.r0, w: 2, h: 1 }, img);
+        if (Math.floor(now / 900) % 2)
+          yface(y0 + 0.26, x0 + 0.18, x0 + 0.46, 22 + 3, 22 + 10, "#2b3550");
+        return;
+      }
       const w = x1 - x0;
       const zt = 22;
       for (const [lx, ly] of [
@@ -994,8 +1073,12 @@
     /** the requests tray by the door: a sheet on it for each open request */
     function drawInbox(open) {
       const { c, r } = INBOX;
-      box(c + 0.38, r + 0.38, c + 0.62, r + 0.62, 0, 14, LEG); // post
-      box(c + 0.18, r + 0.22, c + 0.82, r + 0.78, 14, 18, "#e9dcb8"); // tray
+      const img = PROP_IMG[INBOX.image];
+      if (img) drawImageProp({ c, r, w: 1, h: 1 }, img);
+      else {
+        box(c + 0.38, r + 0.38, c + 0.62, r + 0.62, 0, 14, LEG); // post
+        box(c + 0.18, r + 0.22, c + 0.82, r + 0.78, 14, 18, "#e9dcb8"); // tray
+      }
       for (let i = 0; i < Math.min(open, 6); i++) {
         const o = (i % 2) * 0.05;
         flat(
@@ -1650,8 +1733,17 @@
         } else if (p.sprite === "sofa")
           // one slice per seat: a single key can't be both behind whoever walks past
           // its back and in front of whoever sits on its left
-          for (let i = 0; i < p.w; i++) add(p.c + i + p.r + 1 - 0.4, () => drawSofa(p, i));
+          for (let i = 0; i < p.w; i++) {
+            const img = p.image && PROP_IMG[seatImage(p, i)];
+            const seat = { c: p.c + i, r: p.r, w: 1, h: 1 };
+            add(p.c + i + p.r + 1 - 0.4, () => (img ? drawImageProp(seat, img) : drawSofa(p, i)));
+          }
         else if (name === "rug") add(-1, () => drawRug(p));
+        else if (PROP_IMG[p.image])
+          add(dk, () => {
+            drawImageProp(p, PROP_IMG[p.image]);
+            if (name === "coffee") drawSteam(p, now);
+          });
         else if (name === "coffee_table") add(dk, () => drawCoffeeTable(p));
         else if (name === "floor_lamp") add(dk, () => drawFloorLamp(p));
         else if (name === "coat_rack") add(dk, () => drawCoatRack(p));
@@ -1665,20 +1757,7 @@
         else if (p.sprite === "counter") add(dk, () => drawCounter(p, now));
         else if (p.sprite === "beanbag") add(dk, () => drawBeanbag(p, p.r));
         else if (p.sprite === "island") add(dk, () => drawIsland(p));
-        else if (PROP_IMG[p.sprite]) {
-          // unknown prop: stand its image up on the footprint
-          add(dk, () => {
-            const img = PROP_IMG[p.sprite];
-            const f = P(p.c + p.w / 2, p.r + p.h / 2, 0);
-            g.drawImage(
-              img,
-              f.x - img.width,
-              f.y - img.height * SS + 8,
-              img.width * SS,
-              img.height * SS,
-            );
-          });
-        }
+        else if (PROP_IMG[p.sprite]) add(dk, () => drawImageProp(p, PROP_IMG[p.sprite]));
       }
       add(depthKey(TABLE.c0, TABLE.r0, TABLE.c1 + 1, TABLE.r1 + 1), () => drawTable(now));
       let di = 0;
@@ -1713,14 +1792,28 @@
         add(st.c + st.r + 1 - 0.3, () => drawChairSeat(d));
         add(st.c + st.r + 1 + (d.face === "up" ? 0.3 : -0.45), () => drawChairBack(d));
       }
-      for (const pl of PLANTS) add(pl.c + pl.r + 1, () => drawPlant(pl.c, pl.r));
-      add(WATER.c + WATER.r + 1, () => drawWater(now));
+      // an object with a loaded image is drawn from it, else by its built-in drawing
+      const pic = (o, draw) => () =>
+        PROP_IMG[o.image] ? drawImageProp({ ...o, w: 1, h: 1 }, PROP_IMG[o.image]) : draw();
+      for (const pl of PLANTS)
+        add(
+          pl.c + pl.r + 1,
+          pic(pl, () => drawPlant(pl.c, pl.r)),
+        );
+      add(
+        WATER.c + WATER.r + 1,
+        pic(WATER, () => drawWater(now)),
+      );
       const openRequests = [...(requests?.values() || [])].filter(
         (r) => r.status === "open",
       ).length;
       if (INBOX) add(INBOX.c + INBOX.r + 1, () => drawInbox(openRequests));
-      add(SNACK.c + SNACK.r + 1, drawSnack);
-      for (const s of LIBRARY_SHELVES) add(s.c + s.r + 1, () => drawShelf(s));
+      add(SNACK.c + SNACK.r + 1, pic(SNACK, drawSnack));
+      for (const s of LIBRARY_SHELVES)
+        add(
+          s.c + s.r + 1,
+          pic(s, () => drawShelf(s)),
+        );
 
       for (const [id, a] of agents) {
         ensure(a, id);
