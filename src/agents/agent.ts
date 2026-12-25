@@ -325,7 +325,9 @@ export class Agent implements AgentLike {
         }
 
         for (const call of calls) {
-          const callId = call.id ?? randomUUID();
+          // written back into the history's assistant turn, so the tool result's id
+          // matches its call if failover later replays this history to a cloud model
+          const callId = (call.id ??= randomUUID());
           const name = call.function.name;
           const { ok, output } = await executeTool(
             tools,

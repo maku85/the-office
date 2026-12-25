@@ -632,6 +632,7 @@ built-in demo goal on boot).
 | `OFFICE_MAX_OUTPUT_TOKENS` | `16000` | max tokens per cloud reply |
 | `OFFICE_CLAUDE_BIN` | *(auto-detect)* | Claude Code CLI for `claude-code:` models |
 | `OFFICE_CLAUDE_TIMEOUT_MS` | `1800000` | hard timeout for one Claude Code task run |
+| `OFFICE_LLM_TIMEOUT_MS` | `600000` | hard timeout for one HTTP model call (Ollama, cloud, Anthropic); a timeout is retried |
 | `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
 | `OFFICE_LAYOUT` / `OFFICE_LAYOUT_WIDTHS` / `OFFICE_CHROME` | on / `360,768,1440` / *(auto)* | real-browser layout gate after each task (needs Chrome) |
 | `OFFICE_REVIEW_STYLE` | `peer` | `senior`: light-tier drafts reviewed by a same-role senior on the heavy tier (compare with `pnpm run ab`) |

@@ -1,3 +1,4 @@
+import { config } from "../config.ts";
 import type { ChatMessage, Provider, ProviderToolCall, ToolFunctionSpec } from "./provider.ts";
 
 export interface CloudOptions {
@@ -75,6 +76,7 @@ export class CloudProvider implements Provider {
     const post = () =>
       this.fetchFn(`${this.baseUrl}/chat/completions`, {
         method: "POST",
+        signal: AbortSignal.timeout(config.llmTimeoutMs),
         headers: {
           "content-type": "application/json",
           authorization: `Bearer ${this.apiKey}`,

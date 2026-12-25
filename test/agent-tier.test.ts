@@ -182,3 +182,41 @@ test("the same failing tool call three times in a row ends the turn early", asyn
   await assert.rejects(agent.runTask("fix it"), /same failing nope call 3 times/);
   assert.equal(turns, 3, "stopped at the third identical failure, not the step limit");
 });
+
+test("a tool call without an id gets one, shared by the history's call and its result", async () => {
+  const { bus } = recordingBus();
+  let i = 0;
+  let history: import("../src/llm/provider.ts").ChatMessage[] = [];
+  const agent = new Agent({
+    id: "bob",
+    role: "developer",
+    blurb: "codes",
+    desk: "hire_1",
+    systemPrompt: "dev",
+    tools: [],
+    provider: {
+      label: "ollama:qwen3:8b",
+      model: "qwen3:8b",
+      // Ollama returns tool calls without ids
+      chat: async (messages) => {
+        history = messages;
+        return i++ === 0
+          ? {
+              role: "assistant",
+              content: "",
+              tool_calls: [{ function: { name: "nope", arguments: {} } }],
+            }
+          : { role: "assistant", content: "done" };
+      },
+    },
+    bus,
+    broker: new PermissionBroker(bus, []),
+    workspace: "/tmp",
+  });
+  await agent.runTask("build");
+
+  const call = history.find((m) => m.role === "assistant" && m.tool_calls?.length);
+  const result = history.find((m) => m.role === "tool");
+  assert.ok(call?.tool_calls?.[0].id, "the assistant turn carries the generated id");
+  assert.equal(result?.tool_call_id, call!.tool_calls![0].id);
+});

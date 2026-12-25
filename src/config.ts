@@ -148,6 +148,10 @@ export const config = {
   claudeBin: process.env.OFFICE_CLAUDE_BIN ?? "",
   /** Hard timeout for one Claude Code task run (ms). */
   claudeTimeoutMs: Math.max(10_000, Number(process.env.OFFICE_CLAUDE_TIMEOUT_MS ?? 1_800_000)),
+  /** Hard timeout for one HTTP model call (Ollama chat / embed, cloud, Anthropic),
+   *  in ms. Generous: a local model's first load can take minutes. A hung call
+   *  then errors with "timeout", which withRetry already retries. */
+  llmTimeoutMs: Math.max(10_000, Number(process.env.OFFICE_LLM_TIMEOUT_MS ?? 600_000)),
   /** max_tokens per cloud reply (Anthropic requires one). */
   maxOutputTokens: Math.max(256, Number(process.env.OFFICE_MAX_OUTPUT_TOKENS ?? 16_000)),
   /** How many memories to pull into context per recall. */

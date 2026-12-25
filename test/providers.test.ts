@@ -9,7 +9,11 @@ import {
   parseSpec,
 } from "../src/llm/index.ts";
 import { FailoverProvider } from "../src/llm/failover.ts";
-import { OllamaProvider } from "../src/llm/ollama.ts";
+import { OllamaProvider, embed } from "../src/llm/ollama.ts";
+import { CloudProvider } from "../src/llm/cloud.ts";
+import { AnthropicProvider } from "../src/llm/anthropic.ts";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { config } from "../src/config.ts";
 
 test("modelForRole: tier maps to its model, override wins, no tier = default", () => {
@@ -164,5 +168,45 @@ test("ollama: sends num_ctx / num_predict, and a reply cut off at the cap throws
     await assert.rejects(p.chat([{ role: "user", content: "q" }]), /cut off/);
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+test("every HTTP model call times out on a hung server, with an error withRetry retries", async () => {
+  // accepts the request, never answers
+  const server = http.createServer(() => {});
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const prev = { t: config.llmTimeoutMs, host: config.ollamaHost };
+  config.llmTimeoutMs = 100;
+  config.ollamaHost = base;
+  const msgs = [{ role: "user" as const, content: "hi" }];
+  try {
+    const calls: Array<[string, () => Promise<unknown>]> = [
+      ["ollama chat", () => new OllamaProvider({ host: base, model: "m" }).chat(msgs)],
+      ["ollama embed", () => embed(["hi"])],
+      [
+        "cloud",
+        () => new CloudProvider({ baseUrl: `${base}/v1`, apiKey: "k", model: "m" }).chat(msgs),
+      ],
+      [
+        "anthropic",
+        () =>
+          new AnthropicProvider({
+            baseUrl: `${base}/v1`,
+            apiKey: "k",
+            model: "m",
+            maxTokens: 10,
+          }).chat(msgs),
+      ],
+    ];
+    for (const [name, call] of calls) {
+      // /timeout/ is what withRetry's TRANSIENT pattern matches on
+      await assert.rejects(call(), /timeout/i, name);
+    }
+  } finally {
+    config.llmTimeoutMs = prev.t;
+    config.ollamaHost = prev.host;
+    server.closeAllConnections();
+    server.close();
   }
 });

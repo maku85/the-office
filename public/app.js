@@ -1256,13 +1256,14 @@ function renderSystem() {
       s.models
         .map(
           (m) =>
-            `<div class="m"><span>${m.name}</span><span class="val">${(m.sizeMB / 1024).toFixed(1)}G` +
+            `<div class="m"><span>${esc(m.name)}</span><span class="val">${(m.sizeMB / 1024).toFixed(1)}G` +
             `${m.vramMB ? ` · ${(m.vramMB / 1024).toFixed(1)}G vram` : ""}</span></div>`,
         )
         .join("") +
       `</div>`;
   }
-  sysEl.innerHTML = quota + rows.join("") + models + `<div class="meta">${meta.join(" · ")}</div>`;
+  sysEl.innerHTML =
+    quota + rows.join("") + models + `<div class="meta">${esc(meta.join(" · "))}</div>`;
   sysEl.hidden = false;
 }
 
@@ -1271,6 +1272,13 @@ function renderSystem() {
 function short(s, n = 80) {
   s = String(s ?? "");
   return s.length > n ? s.slice(0, n) + "…" : s;
+}
+
+/** Escape text for the panels built as HTML strings: model / user text is never
+ *  markup (an approval must show exactly the command that will run). */
+function esc(s) {
+  const map = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  return String(s ?? "").replace(/[&<>"']/g, (c) => map[c]);
 }
 
 function fmtTok(n) {
@@ -1299,11 +1307,11 @@ function renderUsage() {
     const li = document.createElement("li");
     const cost = u.costUsd != null ? ` · $${u.costUsd.toFixed(u.costUsd < 1 ? 4 : 2)}` : "";
     let html =
-      `${short(u.text, 60)}<span class="detail">${fmtTok(u.inputTokens)} in / ` +
+      `${esc(short(u.text, 60))}<span class="detail">${fmtTok(u.inputTokens)} in / ` +
       `${fmtTok(u.outputTokens)} out · ${(u.ms / 1000).toFixed(0)}s${cost}</span>`;
     if (u.byModel) {
       for (const [m, mu] of Object.entries(u.byModel)) {
-        html += `<span class="detail">↳ ${m}: ${fmtTok(mu.inputTokens)} / ${fmtTok(mu.outputTokens)}</span>`;
+        html += `<span class="detail">↳ ${esc(m)}: ${fmtTok(mu.inputTokens)} / ${fmtTok(mu.outputTokens)}</span>`;
       }
     }
     li.innerHTML = html;
@@ -1358,9 +1366,10 @@ function renderApprovals() {
   for (const [requestId, req] of approvals) {
     const li = document.createElement("li");
     li.innerHTML =
-      `<span class="who">${req.agent}</span> ` +
-      `<span class="action">${req.action}</span>` +
-      `<span class="detail">${short(req.detail, 160)}</span>`;
+      `<span class="who">${esc(req.agent)}</span> ` +
+      `<span class="action">${esc(req.action)}</span>` +
+      // never truncated: a hidden tail would be approved unseen
+      `<span class="detail">${esc(req.detail)}</span>`;
 
     const remember = document.createElement("input");
     remember.type = "checkbox";
@@ -1459,7 +1468,7 @@ function renderPlans() {
         const dep = t.dependsOn && t.dependsOn.length ? ` ⋯${t.dependsOn.join(", ")}` : "";
         const rev = t.reviewedBy ? ` · review: ${t.reviewedBy}` : "";
         const tier = t.tier ? ` · ${t.tier}` : "";
-        return `<span class="detail">${prio}${short(t.title, 44)} — ${t.assignee}${tier}${rev}${dep}</span>`;
+        return `<span class="detail">${esc(`${prio}${short(t.title, 44)} — ${t.assignee}${tier}${rev}${dep}`)}</span>`;
       })
       .join("");
     li.innerHTML = `<span class="action">plan${plan.round > 1 ? ` · round ${plan.round}` : ""}</span>${rows}`;
@@ -1510,7 +1519,7 @@ function renderGoals() {
   for (const [goalId, g] of goals) {
     const li = document.createElement("li");
     li.className = g.status;
-    li.innerHTML = `<span class="glyph">${TASK_GLYPH[g.status] ?? "•"}</span>${short(g.text, 84)}`;
+    li.innerHTML = `<span class="glyph">${TASK_GLYPH[g.status] ?? "•"}</span>${esc(short(g.text, 84))}`;
     if (g.commit) {
       const sha = document.createElement("span");
       sha.className = "commit";
@@ -1548,11 +1557,11 @@ function renderTasks() {
     const prio = PRIO[t.priority] ? `<span class="prio">${PRIO[t.priority]}</span>` : "";
     const dep =
       t.dependsOn && t.dependsOn.length
-        ? `<span class="dep" title="waits for: ${t.dependsOn.join(", ")}">⋯</span>`
+        ? `<span class="dep" title="waits for: ${esc(t.dependsOn.join(", "))}">⋯</span>`
         : "";
     li.innerHTML =
       `<span class="glyph">${TASK_GLYPH[t.status] ?? "•"}</span>${prio}` +
-      `${t.title} <span class="who">${t.assignee}${t.tier ? ` · ${t.tier}` : ""}</span>${dep}`;
+      `${esc(t.title)} <span class="who">${esc(t.assignee)}${t.tier ? ` · ${esc(t.tier)}` : ""}</span>${dep}`;
     tasksEl.appendChild(li);
   }
 }
@@ -1568,9 +1577,9 @@ function renderMemory() {
     const li = document.createElement("li");
     li.className = m.kind;
     li.innerHTML =
-      `<span class="kind">${m.kind}</span>` +
-      (m.agent ? `<span class="who">${m.agent}</span> ` : "") +
-      short(m.text, 120);
+      `<span class="kind">${esc(m.kind)}</span>` +
+      (m.agent ? `<span class="who">${esc(m.agent)}</span> ` : "") +
+      esc(short(m.text, 120));
     memoryEl.appendChild(li);
   }
 }

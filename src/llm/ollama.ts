@@ -28,6 +28,7 @@ export class OllamaProvider implements Provider {
   async chat(messages: ChatMessage[], tools?: ToolFunctionSpec[]): Promise<ChatMessage> {
     const res = await fetch(`${this.host}/api/chat`, {
       method: "POST",
+      signal: AbortSignal.timeout(config.llmTimeoutMs),
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: this.model,
@@ -76,6 +77,7 @@ export class OllamaProvider implements Provider {
 export async function embed(inputs: string[]): Promise<number[][]> {
   const res = await fetch(`${config.ollamaHost}/api/embed`, {
     method: "POST",
+    signal: AbortSignal.timeout(config.llmTimeoutMs),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: config.embedModel, input: inputs }),
   });
