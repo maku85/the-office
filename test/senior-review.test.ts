@@ -6,6 +6,9 @@ import type { GoalRecapEvent, ReviewEvent } from "../src/shared/events.ts";
 import { config } from "../src/config.ts";
 import { recordingBus, tick } from "./helpers.ts";
 
+// these fakes write no files on purpose; the no-op gate has its own tests in office.test.ts
+config.noopGate = false;
+
 type Verdict = "approve" | "changes";
 
 /** A worker that, on a SENIOR review prompt, submits a scripted verdict. */

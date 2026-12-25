@@ -6,6 +6,9 @@ import type { GoalUpdateEvent, ReviewEvent, TaskUpdateEvent } from "../src/share
 import { config } from "../src/config.ts";
 import { recordingBus, tick } from "./helpers.ts";
 
+// these fakes write no files on purpose; the no-op gate has its own tests in office.test.ts
+config.noopGate = false;
+
 type Verdict = "approve" | "changes";
 
 /** A manager that plans one task, answers checkpoint / final reviews from
