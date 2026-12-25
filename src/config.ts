@@ -148,6 +148,10 @@ export const config = {
   claudeBin: process.env.OFFICE_CLAUDE_BIN ?? "",
   /** Hard timeout for one Claude Code task run (ms). */
   claudeTimeoutMs: Math.max(10_000, Number(process.env.OFFICE_CLAUDE_TIMEOUT_MS ?? 1_800_000)),
+  /** Hard timeout for one HTTP model call (Ollama chat / embed, cloud, Anthropic),
+   *  in ms. Generous: a local model's first load can take minutes. A hung call
+   *  then errors with "timeout", which withRetry already retries. */
+  llmTimeoutMs: Math.max(10_000, Number(process.env.OFFICE_LLM_TIMEOUT_MS ?? 600_000)),
   /** max_tokens per cloud reply (Anthropic requires one). */
   maxOutputTokens: Math.max(256, Number(process.env.OFFICE_MAX_OUTPUT_TOKENS ?? 16_000)),
   /** How many memories to pull into context per recall. */
@@ -311,6 +315,10 @@ export const config = {
    *  `.json` (`JSON.parse`) it produced — parse only, nothing runs. A file that
    *  doesn't parse is rework, same as a broken page. Off with OFFICE_LINT=0. */
   lint: process.env.OFFICE_LINT !== "0",
+  /** A task by a role that can write (every catalogue role but the manager)
+   *  that changed no file under the tree is rework — a small model that only
+   *  describes the work must not ship an empty change. Off with OFFICE_NOOP_GATE=0. */
+  noopGate: process.env.OFFICE_NOOP_GATE !== "0",
   /** After a task, open every HTML page it changed in headless Chrome at
    *  `layoutWidths` and send back horizontal scroll, script errors, cut-off or
    *  overlapping controls. On when Chrome is found (OFFICE_CHROME to point at

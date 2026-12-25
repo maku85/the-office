@@ -102,6 +102,10 @@ run on whatever the task just wrote; a failure is rework, and past
   `python3` is absent). A file that doesn't parse comes back with the
   `SyntaxError`. ESM in a `.js` is not flagged (module mode is unknowable here).
   `OFFICE_LINT=0` disables it.
+- **No-op gate** — a task by any catalogue role that can write (all but the
+  manager) that created or changed no file comes back as rework, and fails past
+  `OFFICE_MAX_REVISIONS`: a model that only describes the work doesn't ship an
+  empty change. `OFFICE_NOOP_GATE=0` disables it.
 - **Test gate** (`orchestrator/testgate.ts`, opt-in via `OFFICE_ALLOW_SHELL=1`) —
   any project the task produced that has a real `test` script gets
   `OFFICE_TEST_CMD` run in it; a red result is rework with the output.
@@ -628,6 +632,7 @@ built-in demo goal on boot).
 | `OFFICE_MAX_OUTPUT_TOKENS` | `16000` | max tokens per cloud reply |
 | `OFFICE_CLAUDE_BIN` | *(auto-detect)* | Claude Code CLI for `claude-code:` models |
 | `OFFICE_CLAUDE_TIMEOUT_MS` | `1800000` | hard timeout for one Claude Code task run |
+| `OFFICE_LLM_TIMEOUT_MS` | `600000` | hard timeout for one HTTP model call (Ollama, cloud, Anthropic); a timeout is retried |
 | `OFFICE_THINKING_DISPLAY` | `summarized` | Claude reasoning summaries for the agent card; `omitted` hides them |
 | `OFFICE_LAYOUT` / `OFFICE_LAYOUT_WIDTHS` / `OFFICE_CHROME` | on / `360,768,1440` / *(auto)* | real-browser layout gate after each task (needs Chrome) |
 | `OFFICE_REVIEW_STYLE` | `peer` | `senior`: light-tier drafts reviewed by a same-role senior on the heavy tier (compare with `pnpm run ab`) |
@@ -667,6 +672,7 @@ built-in demo goal on boot).
 | `OFFICE_TASK_RETRIES` | `1` | re-run a worker turn that threw, with a "diagnose the root cause" prompt (`0` = off) |
 | `OFFICE_SMOKE` | `1` | `0` to skip loading produced HTML in a headless shim before review |
 | `OFFICE_LINT` | `1` | `0` to skip syntax-checking produced `.js` / `.json` / `.py` before review |
+| `OFFICE_NOOP_GATE` | `1` | `0` to stop sending back tasks that changed no file |
 | `OFFICE_SYSTEM_POLL_MS` | `4000` | machine-stats sample interval; `0` disables the monitor |
 | `OFFICE_LOAD_ADAPT` | `1` | `0` to disable pausing between turns under load |
 | `OFFICE_CPU_HIGH` / `OFFICE_MEM_HIGH` | `90` / `96` | % thresholds that trigger a cooldown |

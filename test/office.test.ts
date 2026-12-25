@@ -328,6 +328,144 @@ test("an unmet dependency does not stall the goal", async () => {
   assert.equal(statusesFor(events, "g").at(-1), "done");
 });
 
+test("a task whose dependency failed is skipped, transitively, without a model turn", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  const prompts: string[] = [];
+  const bob: AgentLike = {
+    id: "bob",
+    describe: () => "bob (worker)",
+    async runTask(prompt) {
+      prompts.push(prompt);
+      if (/Task from your manager:\s*spec/.test(prompt)) throw new Error("boom");
+      return "done";
+    },
+  };
+  office.setTeam({
+    manager: fakeManager(office, [
+      { to: "bob", title: "spec" },
+      { to: "bob", title: "build", dependsOn: ["spec"] },
+      { to: "bob", title: "docs", dependsOn: ["build"] },
+      { to: "bob", title: "logo" },
+    ]),
+    workers: [bob],
+  });
+
+  office.submitGoal("g");
+  await until(() => statusesFor(events, "g").at(-1) === "failed");
+
+  assert.ok(!prompts.some((p) => /Task from your manager:\s*(build|docs)/.test(p)));
+  assert.ok(
+    prompts.some((p) => /Task from your manager:\s*logo/.test(p)),
+    "independent work runs",
+  );
+  const final = (events as TaskUpdateEvent[])
+    .filter((e) => e.type === "task_update")
+    .reduce<Record<string, TaskUpdateEvent>>((acc, e) => ((acc[e.title] = e), acc), {});
+  assert.equal(final.build.status, "failed");
+  assert.match(final.build.result ?? "", /skipped: depends on "spec"/);
+  assert.match(final.docs.result ?? "", /skipped: depends on "build"/);
+  assert.equal(final.logo.status, "done");
+  assert.ok(!events.some((e) => e.type === "log" && /running it anyway/.test(e.text)));
+});
+
+test("no-op gate: a writing role that changed no file is sent back, then passes once it writes", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  const prompts: string[] = [];
+  const dev: AgentLike = {
+    id: "bob",
+    describe: () => "bob (developer)",
+    async runTask(prompt, ws) {
+      prompts.push(prompt);
+      if (prompts.length === 1) return "I would create index.html with a heading."; // prose only
+      await pastClockTick();
+      fs.writeFileSync(path.join(ws!, "index.html"), "<h1>hi</h1>");
+      return "wrote index.html";
+    },
+  };
+  office.setTeam({
+    manager: fakeManager(office, [{ to: "bob", title: "build the page" }]),
+    workers: [dev],
+  });
+
+  const prevWs = config.workspace;
+  config.workspace = await tmpDir("noop");
+  try {
+    office.submitGoal("noop goal");
+    await until(() => statusesFor(events, "noop goal").at(-1) === "done");
+  } finally {
+    fs.rmSync(config.workspace, { recursive: true, force: true });
+    config.workspace = prevWs;
+  }
+
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /You created or changed no file/);
+});
+
+test("no-op gate: a writing role that never writes fails the task past maxRevisions", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  let runs = 0;
+  const dev: AgentLike = {
+    id: "bob",
+    describe: () => "bob (developer)",
+    async runTask() {
+      runs++;
+      return "Here is my plan for the page.";
+    },
+  };
+  office.setTeam({
+    manager: fakeManager(office, [{ to: "bob", title: "build the page" }]),
+    workers: [dev],
+  });
+
+  const prevWs = config.workspace;
+  config.workspace = await tmpDir("noop-fail");
+  try {
+    office.submitGoal("empty goal");
+    await until(() => statusesFor(events, "empty goal").at(-1) === "failed");
+  } finally {
+    fs.rmSync(config.workspace, { recursive: true, force: true });
+    config.workspace = prevWs;
+  }
+
+  assert.equal(runs, 1 + config.maxRevisions);
+  const last = (events as TaskUpdateEvent[]).filter((e) => e.type === "task_update").at(-1);
+  assert.equal(last?.status, "failed");
+  assert.match(last?.result ?? "", /created or changed no file/);
+});
+
+test("a goal that throws mid-plan sends its hires home and closes the planning window", async () => {
+  const { bus, events } = recordingBus();
+  const office = new Office(bus, null, null);
+  let first = true;
+  office.enableHiring(fakeHiring(bus, []));
+  office.setTeam({
+    manager: {
+      id: "carol",
+      describe: () => "carol (manager)",
+      async runTask() {
+        if (!first) return "ok";
+        first = false;
+        office.hire("dana", "developer");
+        throw new Error("provider down");
+      },
+    },
+    workers: [],
+  });
+
+  office.submitGoal("doomed");
+  await until(() => statusesFor(events, "doomed").at(-1) === "failed");
+
+  assert.ok(events.some((e) => e.type === "agent_dismissed" && e.agent === "dana"));
+  assert.ok(!office.workerIds.includes("dana"));
+  office.enqueue({ title: "late", details: "d", assignee: "bob" });
+  assert.ok(
+    events.some((e) => e.type === "log" && /planning for this goal is closed/.test(e.text)),
+  );
+});
+
 test("assign_task pins a board card and holds no hand-off conversation", async () => {
   const { bus, events } = recordingBus();
   const office = new Office(bus, null, null);
@@ -844,6 +982,10 @@ test("review loop: a reviewer that keeps rejecting is capped at maxRevisions", a
 
   assert.equal(bobLog.length, 1 + config.maxRevisions, "first attempt + capped reworks");
   assert.equal(taskStatuses(events).at(-1), "done", "accepted after the cap");
+  // the last version shipped unreviewed — that is said, not hidden
+  assert.ok(events.some((e) => e.type === "log" && /accepted without a final review/.test(e.text)));
+  const last = (events as TaskUpdateEvent[]).filter((e) => e.type === "task_update").at(-1);
+  assert.match(last?.result ?? "", /accepted without a final review after 2 revision/);
 });
 
 test("review loop: approve with suggestions passes the task, records the note, no rework", async () => {
@@ -1291,8 +1433,9 @@ test("cheap defaults: no check-ins, a plain status report, light-tier reviews, t
   const bob: AgentLike = {
     id: "bob",
     describe: () => "bob (developer)",
-    async runTask(p, _ws, opts) {
+    async runTask(p, ws, opts) {
       workerRuns.push({ prompt: p, tier: opts?.tier });
+      fs.writeFileSync(path.join(ws!, "index.html"), "<h1>hi</h1>"); // the no-op gate wants a file
       return "built it.";
     },
   };
@@ -1309,8 +1452,15 @@ test("cheap defaults: no check-ins, a plain status report, light-tier reviews, t
     },
   };
   office.setTeam({ manager, workers: [bob, qa] });
-  office.submitGoal("g");
-  await tick(250);
+  const prevWs = config.workspace;
+  config.workspace = await tmpDir("cheap");
+  try {
+    office.submitGoal("g");
+    await tick(250);
+  } finally {
+    fs.rmSync(config.workspace, { recursive: true, force: true });
+    config.workspace = prevWs;
+  }
 
   assert.equal(managerPrompts.length, 1, "only planning — no check-ins, no LLM status report");
   const reviewRuns = workerRuns.filter((r) => /You are reviewing/.test(r.prompt));

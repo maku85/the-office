@@ -1,3 +1,4 @@
+import { config } from "../config.ts";
 import type { ChatMessage, Provider, ProviderToolCall, ToolFunctionSpec } from "./provider.ts";
 
 export interface AnthropicOptions {
@@ -98,6 +99,7 @@ export class AnthropicProvider implements Provider {
 
     const res = await this.fetchFn(`${this.opts.baseUrl}/messages`, {
       method: "POST",
+      signal: AbortSignal.timeout(config.llmTimeoutMs),
       headers,
       body: JSON.stringify(body),
     });

@@ -4,9 +4,23 @@ import { Office } from "../src/orchestrator/office.ts";
 import type { AgentLike, RunOptions } from "../src/agents/agent.ts";
 import type { GoalRecapEvent, ReviewEvent } from "../src/shared/events.ts";
 import { config } from "../src/config.ts";
-import { recordingBus, tick } from "./helpers.ts";
+import { recordingBus, until } from "./helpers.ts";
+import type { OfficeEvent } from "../src/shared/events.ts";
+
+// these fakes write no files on purpose; the no-op gate has its own tests in office.test.ts
+config.noopGate = false;
 
 type Verdict = "approve" | "changes";
+
+/** Wait for the goal to end instead of a fixed delay a busy suite can outrun. */
+const goalSettled = (events: OfficeEvent[]) =>
+  until(
+    () =>
+      events.some(
+        (e) => e.type === "goal_update" && (e.status === "done" || e.status === "failed"),
+      ),
+    10_000,
+  );
 
 /** A worker that, on a SENIOR review prompt, submits a scripted verdict. */
 function worker(office: Office, id: string, role: string, seniorSays: Verdict[]) {
@@ -74,7 +88,7 @@ test("senior style: draft on light, senior of the same role reviews on heavy, re
   });
   await withStyle("senior", async () => {
     office.submitGoal("g");
-    await tick(200);
+    await goalSettled(events);
   });
   assert.deepEqual(
     dev.runs.map((r) => [r.kind, r.opts?.tier, r.opts?.escalate ?? false]),
@@ -118,7 +132,7 @@ test("senior style: the manager's explicit tier wins; QA still checks the SPEC a
   });
   await withStyle("senior", async () => {
     office.submitGoal("g");
-    await tick(200);
+    await goalSettled(events);
   });
   assert.equal(dev.runs[0].opts?.tier, "heavy", "explicit modelTier is kept");
   const reviews = (events as ReviewEvent[]).filter((e) => e.type === "review").map((r) => r.by);
@@ -127,7 +141,7 @@ test("senior style: the manager's explicit tier wins; QA still checks the SPEC a
 
 test("senior style skips QA's own tasks; peer style never runs a senior review", async () => {
   for (const style of ["senior", "peer"] as const) {
-    const { bus } = recordingBus();
+    const { bus, events } = recordingBus();
     const office = new Office(bus, null, null);
     const dev = worker(office, "bob", "developer", ["approve"]);
     const qa = worker(office, "qa", "QA", ["approve"]);
@@ -140,7 +154,7 @@ test("senior style skips QA's own tasks; peer style never runs a senior review",
     });
     await withStyle(style, async () => {
       office.submitGoal("g");
-      await tick(200);
+      await goalSettled(events);
     });
     assert.equal(
       qa.runs.filter((r) => r.kind === "senior").length,

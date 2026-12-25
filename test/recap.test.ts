@@ -6,6 +6,10 @@ import { Office } from "../src/orchestrator/office.ts";
 import type { AgentLike } from "../src/agents/agent.ts";
 import type { GoalRecapEvent, UsageEvent } from "../src/shared/events.ts";
 import { recordingBus, tick, tmpDir } from "./helpers.ts";
+import { config } from "../src/config.ts";
+
+// these fakes write no files on purpose; the no-op gate has its own tests in office.test.ts
+config.noopGate = false;
 
 const usage = (agent: string, model: string, over: Partial<UsageEvent> = {}): UsageEvent => ({
   type: "usage",

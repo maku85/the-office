@@ -105,6 +105,30 @@ function listTree(root: string, base: string, cap: number): string[] {
   return out;
 }
 
+/** True if any file under `root` was modified at or after `sinceMs`. mtime, not
+ *  `git diff`: works without git and sees new untracked files. */
+export function changedSince(root: string, sinceMs: number): boolean {
+  const walk = (dir: string): boolean => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const e of entries) {
+      if (e.name === ".git" || e.name === "node_modules" || e.name === ".office") continue;
+      const abs = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (walk(abs)) return true;
+      } else if ((fs.statSync(abs, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= sinceMs) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return walk(root);
+}
+
 interface Goal {
   id: string;
   text: string;
@@ -768,8 +792,24 @@ export class Office {
         continue;
       }
 
-      // past the rework budget, what we have is what ships
-      if (task.revisions >= config.maxRevisions) break;
+      // past the rework budget, what we have is what ships — but say nobody
+      // reviewed this last version, if a review was due
+      if (task.revisions >= config.maxRevisions) {
+        const reviewDue =
+          this.hasSeniorReview(task) ||
+          (!!task.reviewedBy && this.workers.has(task.reviewedBy)) ||
+          (!!this.manager && this.managerReviewsTasks);
+        if (reviewDue) {
+          task.result = `${task.result ?? ""}\n(accepted without a final review after ${task.revisions} revision(s))`;
+          this.bus.emit({
+            type: "log",
+            agent: task.assignee,
+            level: "warn",
+            text: `"${task.title}" accepted without a final review after ${task.revisions} revision(s)`,
+          });
+        }
+        break;
+      }
 
       // senior of the same role reviews the craft (reviewStyle "senior")
       if (this.hasSeniorReview(task)) {
@@ -879,6 +919,16 @@ export class Office {
   /** Run every deterministic post-task gate and join their rework reports.
    *  Returns null when everything passes (or a gate is off). Never throws. */
   private async runGates(task: Task, tree: string, since: number): Promise<string | null> {
+    // nothing written → the other gates have nothing to check
+    if (config.noopGate && ROLES[this.roles.get(task.assignee) ?? ""]?.writeRoots.length) {
+      // 1 s slack: on a filesystem with coarse mtimes, fail open rather than fail the task
+      if (!changedSince(tree, since - 1000)) {
+        return (
+          "You created or changed no file. Describing the work is not doing it: " +
+          "call write_file / edit_file to produce what the task asks for."
+        );
+      }
+    }
     const reports: string[] = [];
     if (config.smoke) {
       const r = await this.runSmoke(task, tree, since);
@@ -1172,7 +1222,9 @@ export class Office {
     tree: string,
   ): Promise<number> {
     let failures = 0;
+    const failed = new Set<string>(); // lowercased titles of tasks that failed or were skipped
     const pending = [...tasks];
+    const blockedBy = (t: Task) => t.dependsOn?.find((d) => failed.has(d.toLowerCase()));
     const depsMet = (t: Task) => (t.dependsOn ?? []).every((d) => finished.has(d.toLowerCase()));
 
     while (pending.length) {
@@ -1188,17 +1240,37 @@ export class Office {
       } else {
         // an unmet / missing / circular dependency — don't stall the goal
         task = pending[0];
-        this.bus.emit({
-          type: "log",
-          level: "warn",
-          text: `"${task.title}" has unmet dependencies (${(task.dependsOn ?? []).join(", ")}) — running it anyway`,
-        });
+        if (!blockedBy(task))
+          this.bus.emit({
+            type: "log",
+            level: "warn",
+            text: `"${task.title}" has unmet dependencies (${(task.dependsOn ?? []).join(", ")}) — running it anyway`,
+          });
       }
       pending.splice(pending.indexOf(task), 1);
 
+      // a failed dependency can't be satisfied — skip without spending a model turn
+      const blocker = blockedBy(task);
+      if (blocker) {
+        task.status = "failed";
+        task.result = `skipped: depends on "${blocker}", which failed`;
+        this.emitTask(task);
+        this.bus.emit({
+          type: "log",
+          level: "warn",
+          text: `skipped "${task.title}": its dependency "${blocker}" failed`,
+        });
+        failed.add(task.title.toLowerCase());
+        failures++;
+        continue;
+      }
+
       const ok = await this.runOneTask(task, goal.id, goal.text, tree);
       if (ok) finished.add(task.title.toLowerCase());
-      else failures++;
+      else {
+        failed.add(task.title.toLowerCase());
+        failures++;
+      }
       await this.checkIn(task);
     }
     return failures;
@@ -1482,14 +1554,17 @@ export class Office {
         }
       }
 
+      if (failures === 0) outcome = "done";
+      return failures === 0;
+    } finally {
+      // also on an early return or a throw (e.g. the manager's provider is down
+      // mid-plan): no stray planning window, no ghost hires holding desks
+      this.acceptingTasks = false;
+      this.activeGoalText = null;
       // 5. send the hired specialists home — the office is back to just the manager
       if (!config.keepHires) {
         for (const id of [...this.hired.keys()]) this.dismiss(id);
       }
-      this.activeGoalText = null;
-      if (failures === 0) outcome = "done";
-      return failures === 0;
-    } finally {
       this.activeTree = null;
       this.activeGoalId = null;
       goal.usage = this.summariseUsage(Date.now() - goalStart);
