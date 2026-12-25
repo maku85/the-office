@@ -22,7 +22,7 @@
     "bench": "node --env-file-if-exists=.env --experimental-strip-types --experimental-sqlite --no-warnings scripts/ab.ts --suite scripts/bench-suite.json"
   },
   "dependencies": {
-    "ws": "^8.23.2"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
