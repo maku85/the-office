@@ -7,7 +7,7 @@ import {
   parseThermalState,
   startSystemMonitor,
 } from "../src/orchestrator/system.ts";
-import { recordingBus } from "./helpers.ts";
+import { recordingBus, until } from "./helpers.ts";
 
 test("cpuPercent from two idle/total samples", () => {
   assert.equal(cpuPercent({ idle: 0, total: 0 }, { idle: 80, total: 100 }), 20);
@@ -40,8 +40,10 @@ test("parseSwap reads total and used", () => {
 
 test("the monitor emits a system event with real machine numbers", async () => {
   const { bus, events } = recordingBus();
-  const stop = startSystemMonitor(bus, 20);
-  await new Promise((r) => setTimeout(r, 120));
+  // the first sample fires at once; a long interval keeps later ones from piling up.
+  // Wait for the event, not a fixed delay: its subprocesses are slow under a busy suite.
+  const stop = startSystemMonitor(bus, 60_000);
+  await until(() => events.some((e) => e.type === "system"), 10_000);
   stop();
 
   const s = events.find((e) => e.type === "system") as
